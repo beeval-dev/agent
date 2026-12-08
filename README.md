@@ -19,7 +19,7 @@ already installed; the agent never installs it. A browser it cannot get or start
 reported as unavailable, and the agent takes no work that asks for it.
 
 With a CI/CD token, `beeval executor --once` takes one job, or none, and ends. The full
-reference is in the user manual, [command-line.md](../../docs/manual/en/command-line.md).
+reference is in the user manual, [beeval.dev/manual/command-line](https://beeval.dev/manual/command-line).
 
 ## The server's tests, from a pipeline
 

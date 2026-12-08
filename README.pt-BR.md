@@ -20,7 +20,7 @@ agente não pega trabalho que peça por ele.
 
 Com um token de CI/CD, `beeval executor --once` pega um trabalho, ou nenhum, e termina. A
 referência completa está no manual de uso,
-[linha-de-comando.md](../../docs/manual/pt-BR/linha-de-comando.md).
+[beeval.dev/manual/linha-de-comando](https://beeval.dev/manual/linha-de-comando).
 
 ## Os testes do servidor, por uma pipeline
 
