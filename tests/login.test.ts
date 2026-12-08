@@ -18,7 +18,6 @@ describe("beeval login and logout", () => {
         argv,
         {
           env,
-          host: {} as never,
           fetch: () => Promise.reject(new Error("no network")),
           out: (line) => out.push(line),
           err: (line) => err.push(line),
@@ -65,13 +64,13 @@ describe("beeval login and logout", () => {
     expect(t.out.at(-1)).toBe("Nothing was kept on this machine.");
   });
 
-  it("refuses a token given on the command line, an empty one, and no server", async () => {
+  it("refuses a token given on the command line, an empty one, and a server that is not an address", async () => {
     const env = { BEEVAL_LANG: "en", BEEVAL_HOME: mkdtempSync(join(tmpdir(), "bl-")) };
     const given = io(env, "x");
     expect(await given.run("login", "--server", "https://b.test", "secret-token")).toBe(EXIT.usage);
     expect(given.err.join("\n")).not.toContain("secret-token");
     expect(await io(env, "").run("login", "--server", "https://b.test")).toBe(EXIT.usage);
-    expect(await io(env, "token").run("login")).toBe(EXIT.usage);
+    expect(await io(env, "token").run("login", "--server", "beeval.dev")).toBe(EXIT.usage);
     expect(existsSync(loginFile(env))).toBe(false);
     // A token option is not an option of login.
     expect(await io(env, "x").run("login", "--server", "https://b.test", "--token", "t")).toBe(

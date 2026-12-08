@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { LOCAL_DICTIONARIES } from "../src/local-messages.js";
 import { DICTIONARIES } from "../src/messages.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -36,7 +37,7 @@ const CONTAINER = /container|cont[êe]iner/i;
 
 describe("nothing a person reads mentions a container engine", () => {
   it.each(["en", "pt"] as const)("the command's messages, in %s", (language) => {
-    const all = sentences(DICTIONARIES[language]);
+    const all = sentences([DICTIONARIES[language], LOCAL_DICTIONARIES[language]]);
     expect(all.length).toBeGreaterThan(30);
     expect(all.filter((text) => ENGINE.test(text) || CONTAINER.test(text))).toEqual([]);
   });

@@ -13,10 +13,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { parseArgs, UsageError, enabled, type Parsed } from "./args.js";
-import { printStatus, realHost, start, status, stop, type Io } from "./agent.js";
+import { parseArgs, UsageError, serverOf, type Parsed } from "./args.js";
 import { browserPreparer } from "./agent-browsers.js";
-import { runDaemon } from "./agent/daemon.js";
 import { run } from "./agent/processes.js";
 import { executor } from "./executor.js";
 import { importFile, loadEngine, localDir } from "./engine-loader.js";
@@ -25,20 +23,9 @@ import { localMessages } from "./local-messages.js";
 import { login, logout, withLogin, type LoginIo } from "./login.js";
 import { EXIT, messagesIn } from "./messages.js";
 import { ensureLicense, type LocalIo } from "./license.js";
-import { testList, testRun, testStop } from "./tests.js";
+import { testList, testRun, testStop, type Io } from "./tests.js";
 
-const SWITCHES = new Set([
-  "ephemeral",
-  "wait",
-  "json",
-  "all",
-  "no-pull",
-  "pin",
-  "help",
-  "headed",
-  "accept-license",
-  "once",
-]);
+const SWITCHES = new Set(["wait", "json", "all", "help", "headed", "accept-license", "once"]);
 
 /** What the local commands need beyond the agent's: a terminal, a browser, a clock. */
 export type Local = Omit<LocalIo, "out" | "err" | "env" | "fetch" | "language" | "m"> & {
@@ -55,9 +42,9 @@ function langFlag(argv: readonly string[]): string | undefined {
 }
 
 async function acceptLicenseCommand(parsed: Parsed, io: LocalIo): Promise<number> {
-  const serverUrl = io.env["BEEVAL_SERVER"];
+  const serverUrl = serverOf(parsed, io.env);
   const token = io.env["BEEVAL_TOKEN"];
-  const loaded = await loadEngine(io, serverUrl && token ? { url: serverUrl, token } : null);
+  const loaded = await loadEngine(io, token ? { url: serverUrl, token } : null);
   if (!loaded.ok) {
     io.err(loaded.failure.kind === "unauthorized" ? io.m.notFinished.unauthorized : io.m.noServer);
     return loaded.failure.kind === "unauthorized" ? EXIT.auth : EXIT.usage;
@@ -107,19 +94,6 @@ export async function main(
       });
     case "logout":
       return logout(here());
-    case "start":
-      return start(parsed, io);
-    case "stop":
-      return stop(io);
-    case "restart": {
-      const stopped = await stop(io);
-      return stopped === EXIT.ok ? start(parsed, io) : stopped;
-    }
-    case "status": {
-      const s = await status(io);
-      printStatus(io, s, enabled(parsed, io.env, "json"));
-      return EXIT.ok;
-    }
     case "test list":
       return testList(parsed, io);
     case "test run":
@@ -170,10 +144,7 @@ async function readSecret(question: string): Promise<string | null> {
 
 const entry = process.argv[1];
 const direct = entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href;
-// The agent's background process is this same command, started by `beeval start`.
-if (direct && process.argv[2] === "__daemon") {
-  runDaemon();
-} else if (direct) {
+if (direct) {
   let interrupted = false;
   process.on("SIGINT", () => {
     // The second Ctrl+C ends the process; the first lets the run close the browser.
@@ -218,7 +189,6 @@ if (direct && process.argv[2] === "__daemon") {
     process.argv.slice(2),
     {
       env: process.env,
-      host: realHost,
       fetch,
       out: (line) => process.stdout.write(`${line}\n`),
       err: (line) => process.stderr.write(`${line}\n`),

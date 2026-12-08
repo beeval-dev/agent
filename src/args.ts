@@ -62,6 +62,17 @@ export function option(
   return fromEnv === undefined || fromEnv === "" ? undefined : fromEnv;
 }
 
+/** The beeval server when neither --server nor BEEVAL_SERVER names one. */
+export const DEFAULT_SERVER = "https://beeval.dev/api";
+
+/** The server to talk to: --server, then BEEVAL_SERVER, then beeval.dev. */
+export function serverOf(
+  parsed: Parsed,
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  return option(parsed, env, "server", "BEEVAL_SERVER") ?? DEFAULT_SERVER;
+}
+
 /** A switch, or its variable set to `true`/`1`. */
 export function enabled(
   parsed: Parsed,

@@ -63,7 +63,7 @@ const SAME = /^(stepLine|stepWhy|status\.version)$/;
 
 describe.each([
   ["the agent", LOCAL_DICTIONARIES],
-  ["the agent and pipeline commands", DICTIONARIES],
+  ["the pipeline commands", DICTIONARIES],
 ])("what %s says", (_name, dictionaries) => {
   const english = leaves(dictionaries.en);
   const portuguese = leaves(dictionaries.pt);

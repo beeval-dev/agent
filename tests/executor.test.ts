@@ -119,7 +119,6 @@ function setup(
           BEEVAL_ACCEPT_LICENSE: "1",
           ...env,
         },
-        host: {} as never,
         fetch: async (input, init) => {
           const path = String(input).replace("https://beeval.test/api", "");
           paths.push(path);

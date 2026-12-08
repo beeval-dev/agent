@@ -4,23 +4,31 @@
  *
  * Kept in `login.json` in the folder the command keeps its own files in
  * (`localDir`: the user's config directory, or %APPDATA% on Windows), readable
- * by the user alone: the folder 0700 and the file 0600, as the agent's own
- * credential. On Windows the folder is in the user's profile, which only that
+ * by the user alone: the folder 0700 and the file 0600. On Windows the folder is in the user's profile, which only that
  * user can read; the modes are ignored there and nothing else is needed.
  *
  * The token is read from the terminal without echo, or from standard input when
  * it is piped, never from an option: an option lands in the shell's history.
  * It is never printed. An environment variable wins over what is kept.
  */
-import { readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { option, type Parsed } from "./args.js";
+import { serverOf, type Parsed } from "./args.js";
 import { localDir } from "./engine-loader.js";
 import { EXIT } from "./messages.js";
 import type { LocalIo } from "./license.js";
-import { writePrivate } from "./state.js";
 
 const FILE = "login.json";
+
+async function writePrivate(dir: string, file: string, text: string): Promise<string> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
+  const path = join(dir, file);
+  await writeFile(path, text, { mode: 0o600 });
+  // `mode` applies only when the file is created; an existing one is narrowed too.
+  await chmod(path, 0o600);
+  return path;
+}
 
 export interface Login {
   readonly server: string;
@@ -77,8 +85,8 @@ export async function login(parsed: Parsed, io: LoginIo): Promise<number> {
     io.err(m.noArgument);
     return EXIT.usage;
   }
-  const server = option(parsed, io.env, "server", "BEEVAL_SERVER");
-  if (server === undefined || !/^https?:\/\/\S+$/.test(server)) {
+  const server = serverOf(parsed, io.env);
+  if (!/^https?:\/\/\S+$/.test(server)) {
     io.err(io.m.noServer);
     return EXIT.usage;
   }

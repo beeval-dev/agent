@@ -28,7 +28,7 @@
  * so the console shows it interrupted, and ends the command.
  */
 import { createRequire } from "node:module";
-import { hostname } from "node:os";
+import { hostname, platform } from "node:os";
 import { join, resolve } from "node:path";
 import {
   isDeclared,
@@ -36,8 +36,7 @@ import {
   type DeclaredBrowser,
   type ReadyBrowser,
 } from "./agent-browsers.js";
-import { systemName } from "./agent/router.js";
-import { enabled, option, type Parsed } from "./args.js";
+import { enabled, option, serverOf, type Parsed } from "./args.js";
 import type { ApiCredential, CaseOutcome, Engine, LocalCase, Report } from "./engine-api.js";
 import { loadEngine } from "./engine-loader.js";
 import { EXIT } from "./messages.js";
@@ -138,6 +137,11 @@ interface Claimed {
 
 const VERSION = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 
+/** The system as beeval names it. */
+export function systemName(name: string = platform()): string {
+  return name === "win32" ? "windows" : name === "darwin" ? "macos" : "linux";
+}
+
 /** How this machine names itself to beeval on every claim (slice F3). */
 export function identity(): { name: string; os: string; version: string } {
   return { name: hostname().trim().slice(0, 100) || "unknown", os: systemName(), version: VERSION };
@@ -220,12 +224,8 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
       return EXIT.usage;
     }
   }
-  const url = option(parsed, io.env, "server", "BEEVAL_SERVER");
+  const url = serverOf(parsed, io.env);
   const token = io.env["BEEVAL_TOKEN"];
-  if (url === undefined) {
-    io.err(m.noServer);
-    return EXIT.usage;
-  }
   if (!token) {
     io.err(m.executor.noToken);
     return EXIT.usage;

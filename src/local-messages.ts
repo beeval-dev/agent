@@ -14,10 +14,10 @@ const en = {
   usage: `Run an agent on this machine:
   beeval executor [options]   Take the work asked for in beeval and run it in this machine's browsers.
   beeval accept-license       Accept the engine's licence on this machine.
-  beeval login --server <url> Keep the server and a token for this user; the token is asked for.
+  beeval login [--server <url>] Keep the server and a token for this user; the token is asked for.
   beeval logout               Forget them.
 Options of executor:
-  --server <url>          The beeval server, as https://host/api (BEEVAL_SERVER)
+  --server <url>          The beeval server, https://beeval.dev/api unless set (BEEVAL_SERVER)
   --once                  Take one job, or none, and end
   --results <folder>      Where the results go (./beeval-results, BEEVAL_RESULTS)
   --headed                Show the browser window
@@ -29,7 +29,7 @@ Without them, executor uses what beeval login kept. A variable that is set wins.
   unknownOption: (flag: string) => `There is no option --${flag} for this command.`,
 
   noServer:
-    "Say which beeval server to connect to: --server https://beeval.example.com/api (or BEEVAL_SERVER).",
+    "The server address is not valid. Give it as https://host/api, as https://beeval.dev/api.",
   yes: ["y", "yes"],
 
   notFinished: {
@@ -97,10 +97,10 @@ const pt: LocalMessages = {
   usage: `Rodar um agente nesta máquina:
   beeval executor [opções]    Pega o trabalho pedido no beeval e roda nos navegadores desta máquina.
   beeval accept-license       Aceita a licença do motor nesta máquina.
-  beeval login --server <url> Guarda o servidor e um token para este usuário; o token é pedido.
+  beeval login [--server <url>] Guarda o servidor e um token para este usuário; o token é pedido.
   beeval logout               Esquece os dois.
 Opções do executor:
-  --server <url>          O servidor do beeval, como https://host/api (BEEVAL_SERVER)
+  --server <url>          O servidor do beeval, https://beeval.dev/api se não for informado (BEEVAL_SERVER)
   --once                  Pega um trabalho, ou nenhum, e termina
   --results <pasta>       Onde os resultados ficam (./beeval-results, BEEVAL_RESULTS)
   --headed                Mostra a janela do navegador
@@ -112,7 +112,7 @@ Sem elas, o executor usa o que o beeval login guardou. Uma variável definida va
   unknownOption: (flag) => `Este comando não tem a opção --${flag}.`,
 
   noServer:
-    "Diga a qual servidor do beeval conectar: --server https://beeval.exemplo.com/api (ou BEEVAL_SERVER).",
+    "O endereço do servidor não é válido. Informe como https://host/api, como https://beeval.dev/api.",
   yes: ["s", "sim", "y", "yes"],
 
   notFinished: {

@@ -4,9 +4,18 @@
  * header and never printed.
  */
 import { writeFile } from "node:fs/promises";
-import { enabled, option, type Parsed } from "./args.js";
-import type { Io } from "./agent.js";
-import { EXIT } from "./messages.js";
+import { enabled, option, serverOf, type Parsed } from "./args.js";
+import { EXIT, type Messages } from "./messages.js";
+
+/** What the commands need of the process: its variables, the network, its output, a clock. */
+export interface Io {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly fetch: typeof fetch;
+  readonly out: (line: string) => void;
+  readonly err: (line: string) => void;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly m: Messages;
+}
 
 export interface PipelineTest {
   readonly id: string;
@@ -37,13 +46,13 @@ const FINISHED = new Set(["passed", "incomplete", "failed", "stopped", "interrup
 class AuthError extends Error {}
 
 function client(parsed: Parsed, io: Io) {
-  const server = option(parsed, io.env, "server", "BEEVAL_SERVER")?.replace(/\/$/, "");
+  const server = serverOf(parsed, io.env).replace(/\/$/, "");
   const token = io.env["BEEVAL_TOKEN"];
   return {
     server,
     token,
     async call<T>(method: string, path: string, body?: unknown): Promise<T> {
-      const answer = await io.fetch(`${server ?? ""}${path}`, {
+      const answer = await io.fetch(`${server}${path}`, {
         method,
         headers: {
           authorization: `Bearer ${token ?? ""}`,
@@ -111,10 +120,6 @@ async function guarded(
   work: (api: ReturnType<typeof client>) => Promise<number>,
 ) {
   const api = client(parsed, io);
-  if (api.server === undefined) {
-    io.err(io.m.noServer);
-    return EXIT.usage;
-  }
   if (api.token === undefined || api.token === "") {
     io.err(io.m.noTestToken);
     return EXIT.auth;

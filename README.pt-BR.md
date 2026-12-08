@@ -9,7 +9,7 @@ por uma pipeline de CI. Precisa do Node.js 22+ em Windows, macOS ou Linux, e de 
 
 ```sh
 export BEEVAL_TOKEN=<token do agente>
-npx @beeval/agent executor --server https://beeval.exemplo.com/api
+npx @beeval/agent executor
 ```
 
 O agente pega o trabalho pedido no beeval e roda nos navegadores desta máquina. Ele baixa os
@@ -22,61 +22,35 @@ Com um token de CI/CD, `beeval executor --once` pega um trabalho, ou nenhum, e t
 referência completa está no manual de uso,
 [linha-de-comando.md](../../docs/manual/pt-BR/linha-de-comando.md).
 
-## O agente em segundo plano, e os testes do servidor
+## Os testes do servidor, por uma pipeline
 
 ```sh
-npx @beeval/agent start --server https://beeval.exemplo.com/api --token <token> --allow 'loja.interna,*.corp.exemplo'
-npx @beeval/agent status [--json]
-npx @beeval/agent restart
-npx @beeval/agent stop
+export BEEVAL_TOKEN=<token de CI/CD>
+npx @beeval/agent test run --all --wait --junit beeval-results.xml
 ```
 
-O agente é um processo em segundo plano desta máquina. Para cada sessão ele abre um
-navegador sem janela, que só alcança os endereços de `--allow`. O `status` diz o que a
-máquina roda e, em uma linha cada, o que falta. A referência
-completa está no manual, [agentes.md](../../docs/manual/pt-BR/agentes.md) e
-[linha-de-comando.md](../../docs/manual/pt-BR/linha-de-comando.md).
-
-Em uma pipeline:
-
-```sh
-npx @beeval/agent start --ephemeral --wait --server https://beeval.exemplo.com/api --allow 'loja.interna'
-npx @beeval/agent test run --all --wait --junit beeval-results.xml --server https://beeval.exemplo.com/api
-npx @beeval/agent stop
-```
+`beeval test list` lista os testes guardados no servidor, e `beeval test stop` para uma
+execução.
 
 ## Entradas
 
-Toda opção tem uma variável, e a opção vence. Estes comandos nunca perguntam nada.
+Toda opção tem uma variável; a opção vale mais. Numa pipeline estes comandos nunca perguntam
+nada.
 
-| Opção                 | Variável                                    |                                                                   |
-| --------------------- | ------------------------------------------- | ----------------------------------------------------------------- |
-| `--server`            | `BEEVAL_SERVER`                             | o endereço da API do beeval                                       |
-| `--token`             | `BEEVAL_AGENT_TOKEN`                        | token reutilizável para pipelines (segredo)                       |
-| `--allow`             | `BEEVAL_AGENT_ALLOW`                        | hosts que os navegadores podem abrir; obrigatória                 |
-| `--tags`              | `BEEVAL_AGENT_TAGS`                         | etiquetas suas                                                    |
-| `--capacity`          | `BEEVAL_AGENT_CAPACITY`                     | sessões web ao mesmo tempo, padrão 2                              |
-| `--browsers`          | `BEEVAL_AGENT_BROWSERS`                     | `chromium`, `firefox`, `webkit`; padrão `chromium`                |
-| `--pin`               | `BEEVAL_AGENT_PIN`                          | mantém esta versão; o agente não se atualiza sozinho              |
-| `--name`              | `BEEVAL_AGENT_NAME`                         | padrão: o nome do host, ou `ci-<host>-<aleatório>` quando efêmero |
-| `--ephemeral`         | `BEEVAL_AGENT_EPHEMERAL`                    | sai da lista de agentes ao parar                                  |
-| `--wait`, `--timeout` | `BEEVAL_AGENT_WAIT`, `BEEVAL_AGENT_TIMEOUT` | volta quando estiver conectado                                    |
-|                       | `BEEVAL_TOKEN`                              | o token dos comandos `executor` e `test` (segredo)                |
-|                       | `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`        | um proxy, e a autoridade dele se ele inspeciona TLS               |
+| Opção      | Variável                             |                                                                     |
+| ---------- | ------------------------------------ | ------------------------------------------------------------------- |
+| `--server` | `BEEVAL_SERVER`                      | opcional: outro servidor do beeval, padrão `https://beeval.dev/api` |
+|            | `BEEVAL_TOKEN`                       | o token de agente ou de CI/CD (segredo)                             |
+| `--lang`   | `BEEVAL_LANG`                        | `en` ou `pt`; padrão: o idioma do seu sistema                       |
+|            | `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` | um proxy, e a autoridade dele se ele inspeciona TLS                 |
 
-O estado fica em `$XDG_CONFIG_HOME/beeval-agent` (no Windows, `%APPDATA%\beeval-agent`; ou
-`BEEVAL_AGENT_HOME`), com arquivos 0600 onde o sistema tem bits de permissão. O código de uso
-único e o token de pipeline nunca são gravados ali; a credencial que o beeval devolve é, num
-arquivo próprio. O log do agente é o `agent.log` da mesma pasta.
-
-O comando fala inglês ou português conforme o seu sistema. `--lang en` ou `--lang pt`, ou
-`BEEVAL_LANG`, escolhem um.
+`beeval login [--server <url>]` guarda o servidor e o token para você, e `beeval logout`
+esquece os dois. Uma variável definida vale mais.
 
 ## Códigos de saída
 
-0 feito ou nada a fazer, 1 uso errado, 2 falta na máquina algo que o agente não conseguiu obter, 3 registro recusado, 4
-beeval inacessível, 5 tempo esgotado, 6 o agente parou, 10 um teste falhou, 11 uma execução
-não terminou, 12 `BEEVAL_TOKEN` recusado ou revogado.
+0 feito ou nada a fazer, 1 uso errado, 4 beeval fora do ar, 5 tempo esgotado, 10 um teste
+falhou, 11 uma execução não terminou, 12 `BEEVAL_TOKEN` recusado ou revogado.
 
 ## Licença
 
