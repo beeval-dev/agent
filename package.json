@@ -1,0 +1,54 @@
+{
+  "name": "@beeval/agent",
+  "version": "1.2.0",
+  "description": "Run a beeval agent on your own machine and drive beeval's tests from a pipeline.",
+  "keywords": [
+    "beeval",
+    "test-automation",
+    "playwright",
+    "agent",
+    "ci",
+    "pipeline",
+    "junit"
+  ],
+  "homepage": "https://beeval.dev",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "beeval": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "README.md",
+    "README.pt-BR.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/beeval-dev/agent.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "prepack": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc --build --force"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "5.9.3"
+  }
+}

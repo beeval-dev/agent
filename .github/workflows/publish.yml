@@ -1,0 +1,31 @@
+# Lives in the monorepo at packages/agent-cli/.github and becomes the root
+# .github of the public mirror beeval-dev/agent. Publishes @beeval/agent to npm
+# with trusted publishing (OIDC) and provenance when the mirror receives a tag
+# agent-v<version>. The mirror only receives pushes; it is never edited by hand.
+name: Publish
+
+on:
+  push:
+    tags: ["agent-v*"]
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing and provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26.13.1"
+          registry-url: "https://registry.npmjs.org"
+      - name: The tag names the package version
+        run: |
+          expected="agent-v$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "$expected" || { echo "tag $GITHUB_REF_NAME, package wants $expected"; exit 1; }
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1 && npm --version
+      - run: npm install --no-audit --no-fund
+      - run: npm publish --access public
