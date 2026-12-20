@@ -12,6 +12,7 @@ import {
   writeLicenseText,
   type LoaderIo,
 } from "./engine-loader.js";
+import type { SignInWindow } from "./site-session.js";
 import type { Language } from "./locale.js";
 import type { LocalMessages } from "./local-messages.js";
 import { EXIT } from "./messages.js";
@@ -35,6 +36,8 @@ export interface LocalIo extends LoaderIo {
    * it cannot be had or does not start. `signal` ends what is under way.
    */
   readonly prepare: (browser: DeclaredBrowser, signal: AbortSignal) => Promise<ReadyBrowser>;
+  /** D-10-028: the window a person signs in at. Without it, the job's own browser opens one. */
+  readonly window?: SignInWindow;
   /** True once the person pressed Ctrl+C. */
   readonly interrupted: () => boolean;
   readonly now: () => Date;

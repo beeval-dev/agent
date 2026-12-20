@@ -3,14 +3,21 @@
  * another host, the person (a script in the fake window) signing in there, and
  * what is kept.
  */
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { allows, ofSite, siteSession, withState, type Site } from "../src/site-session.js";
+import {
+  allows,
+  installedWindow,
+  ofSite,
+  siteSession,
+  withState,
+  type Site,
+} from "../src/site-session.js";
 
 describe("what belongs to the site", () => {
   const site: Site = {
@@ -35,6 +42,29 @@ describe("what belongs to the site", () => {
     );
     expect(state.cookies.map((c) => c.domain)).toEqual(["staging.shop.test", ".shop.test"]);
     expect(state.origins.map((o) => o.origin)).toEqual(["https://staging.shop.test"]);
+  });
+});
+
+describe("the window a person signs in at", () => {
+  it("is the installed Chrome, then Edge, with the system's keychain, and leaves no profile", async () => {
+    const tried: { dir: string; channel: string; ignoreDefaultArgs: string[] }[] = [];
+    const open = installedWindow(() =>
+      Promise.resolve({
+        launchPersistentContext: (dir: string, options: object) => {
+          tried.push({ dir, ...(options as { channel: string; ignoreDefaultArgs: string[] }) });
+          return tried.length === 1
+            ? Promise.reject(new Error("chrome is not installed"))
+            : Promise.resolve({ close: () => Promise.resolve() });
+        },
+      }),
+    );
+    const window = await open("en");
+    expect(tried.map(({ channel }) => channel)).toEqual(["chrome", "msedge"]);
+    expect(tried[0]?.ignoreDefaultArgs).toContain("--use-mock-keychain");
+    expect(existsSync(tried[0]?.dir as string)).toBe(false);
+    expect(existsSync(tried[1]?.dir as string)).toBe(true);
+    await window?.close();
+    expect(existsSync(tried[1]?.dir as string)).toBe(false);
   });
 });
 

@@ -24,6 +24,7 @@ import { login, logout, withLogin, type LoginIo } from "./login.js";
 import { EXIT, messagesIn } from "./messages.js";
 import { ensureLicense, type LocalIo } from "./license.js";
 import { withServerKey } from "./server-key.js";
+import { installedWindow } from "./site-session.js";
 import { testList, testRun, testStop, type Io } from "./tests.js";
 
 const SWITCHES = new Set(["wait", "json", "all", "help", "headed", "accept-license", "once"]);
@@ -169,6 +170,7 @@ if (direct) {
       : null,
     secret: readSecret,
     browser: installedBrowser,
+    window: installedWindow(async () => (await import("playwright")).chromium),
     prepare: (browser, signal) => {
       const require = createRequire(import.meta.url);
       const playwright = dirname(require.resolve("playwright/package.json"));

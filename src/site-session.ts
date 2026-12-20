@@ -13,7 +13,8 @@
  * there, are dropped. The window is the person's: nothing is typed or read in it.
  */
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { localDir } from "./engine-loader.js";
 import { writePrivate } from "./login.js";
@@ -38,10 +39,11 @@ interface Page {
   isClosed(): boolean;
 }
 
-interface BrowserContext {
+export interface BrowserContext {
   newPage(): Promise<Page>;
   pages(): Page[];
   storageState(): Promise<SiteState>;
+  close(): Promise<void>;
 }
 
 interface Browser {
@@ -121,6 +123,52 @@ export function withState(launcher: unknown, state: SiteState): unknown {
   };
 }
 
+/** Opens the window a person signs in at, or null where no browser of theirs is installed. */
+export type SignInWindow = (locale: string) => Promise<BrowserContext | null>;
+
+/**
+ * The person's own Chrome, or Edge. The browsers made ready for the tests cannot
+ * reach the passkeys of the machine: the system gives them only to browsers it
+ * knows. The profile is empty and is deleted once the window closes.
+ */
+export function installedWindow(
+  chromium: () => Promise<{
+    launchPersistentContext(dir: string, options: object): Promise<unknown>;
+  }>,
+): SignInWindow {
+  return async (locale) => {
+    for (const channel of ["chrome", "msedge"]) {
+      const dir = await mkdtemp(join(tmpdir(), "beeval-sign-in-"));
+      const forget = () =>
+        rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+      try {
+        const context = (await (
+          await chromium()
+        ).launchPersistentContext(dir, {
+          channel,
+          headless: false,
+          locale,
+          viewport: null,
+          // Playwright puts a pretend keychain in place of the system's.
+          ignoreDefaultArgs: ["--use-mock-keychain", "--password-store=basic"],
+        })) as BrowserContext;
+        return {
+          newPage: () => context.newPage(),
+          pages: () => context.pages(),
+          storageState: () => context.storageState(),
+          close: async () => {
+            await context.close().catch(() => undefined);
+            await forget();
+          },
+        };
+      } catch {
+        await forget();
+      }
+    }
+    return null;
+  };
+}
+
 export interface SiteIo {
   readonly env: Env;
   readonly sleep: (ms: number) => Promise<void>;
@@ -128,6 +176,7 @@ export interface SiteIo {
   readonly stopped: () => boolean;
   /** Null where nobody is at the machine to sign in. */
   readonly signIn: ((host: string) => void) | null;
+  readonly window?: SignInWindow;
   readonly signedIn: () => void;
   readonly notSignedIn: (host: string) => void;
 }
@@ -162,10 +211,12 @@ async function leadsTo(
 
 /** The session once the person is back on the site, or null when they gave up. */
 async function askPerson(launcher: unknown, site: Site, io: SiteIo): Promise<SiteState | null> {
-  const browser = await (launcher as Opens).launch({ headless: false });
+  const own = (await io.window?.(site.locale)) ?? null;
+  const browser = own === null ? await (launcher as Opens).launch({ headless: false }) : null;
   try {
-    const context = await browser.newContext({ locale: site.locale, viewport: null });
-    const first = await context.newPage();
+    const context =
+      own ?? (await (browser as Browser).newContext({ locale: site.locale, viewport: null }));
+    const first = context.pages()[0] ?? (await context.newPage());
     await first.goto(site.targetUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     let back = 0;
     for (let waited = 0; waited < SIGN_IN_WAIT_MS && !io.stopped(); waited += LOOK_EVERY_MS) {
@@ -178,7 +229,7 @@ async function askPerson(launcher: unknown, site: Site, io: SiteIo): Promise<Sit
     }
     return null;
   } finally {
-    await browser.close().catch(() => undefined);
+    await (own ?? browser)?.close().catch(() => undefined);
   }
 }
 

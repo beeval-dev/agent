@@ -442,6 +442,7 @@ async function sessionFor(
         sleep: io.sleep,
         stopped: () => cut || io.interrupted(),
         signIn: attended && io.ask !== null ? (host) => io.out(m.signIn(host)) : null,
+        ...(io.window === undefined ? {} : { window: io.window }),
         signedIn: () => io.out(m.signedIn),
         notSignedIn: (host) => io.err(m.notSignedIn(host)),
       },
