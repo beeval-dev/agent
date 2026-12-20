@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SERVER, parseArgs, serverOf } from "../src/args.js";
 import { main } from "../src/cli.js";
+import { withServerKey } from "../src/server-key.js";
 import { EXIT, messagesFor } from "../src/messages.js";
 import { exitFor, renderJunit, type Io, type PipelineRun } from "../src/tests.js";
 
@@ -166,5 +167,35 @@ describe("the server", () => {
         BEEVAL_SERVER: "https://staging.beeval.dev/api",
       }),
     ).toBe("https://other.test/api");
+  });
+});
+
+describe("a server behind deployment protection", () => {
+  const list = async (env: Record<string, string>): Promise<(string | null)[]> => {
+    const sent: (string | null)[] = [];
+    const { io } = harness({ BEEVAL_TOKEN: "t", ...env }, (_url, init) => {
+      sent.push(new Headers(init?.headers).get("x-vercel-protection-bypass"));
+      return new Response("[]", { status: 200 });
+    });
+    await main(["test", "list", "--server", "https://b.test/api"], io);
+    return sent;
+  };
+
+  it("gets the key, and nothing when there is none", async () => {
+    expect(await list({ BEEVAL_SERVER_KEY: "k" })).toEqual(["k"]);
+    expect(await list({})).toEqual([null]);
+  });
+
+  it("is the only host that gets it", async () => {
+    const sent: (string | null)[] = [];
+    const fake = ((_url: string, init?: RequestInit) => {
+      sent.push(new Headers(init?.headers).get("x-vercel-protection-bypass"));
+      return Promise.resolve(new Response());
+    }) as typeof fetch;
+    const reach = withServerKey(fake, "https://b.test/api", "k");
+    await reach("https://b.test/api/x", { headers: { authorization: "Bearer t" } });
+    await reach("https://browsers.test/chrome.zip");
+    await reach("https://b.test.evil.test/api");
+    expect(sent).toEqual(["k", null, null]);
   });
 });

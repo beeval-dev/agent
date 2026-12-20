@@ -34,12 +34,13 @@ npx @beeval/agent test run --all --wait --junit beeval-results.xml
 
 Every flag has a variable; the flag wins. In a pipeline these commands never prompt.
 
-| Flag       | Variable                             |                                                                   |
-| ---------- | ------------------------------------ | ----------------------------------------------------------------- |
-| `--server` | `BEEVAL_SERVER`                      | optional: another beeval server, default `https://beeval.dev/api` |
-|            | `BEEVAL_TOKEN`                       | the agent or CI/CD token (secret)                                 |
-| `--lang`   | `BEEVAL_LANG`                        | `en` or `pt`; default: your system's language                     |
-|            | `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` | a proxy, and its authority if it inspects TLS                     |
+| Flag       | Variable                             |                                                                     |
+| ---------- | ------------------------------------ | ------------------------------------------------------------------- |
+| `--server` | `BEEVAL_SERVER`                      | optional: another beeval server, default `https://beeval.dev/api`   |
+|            | `BEEVAL_TOKEN`                       | the agent or CI/CD token (secret)                                   |
+|            | `BEEVAL_SERVER_KEY`                  | optional: the key of a server behind deployment protection (secret) |
+| `--lang`   | `BEEVAL_LANG`                        | `en` or `pt`; default: your system's language                       |
+|            | `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` | a proxy, and its authority if it inspects TLS                       |
 
 `beeval login [--server <url>]` keeps the server and the token for you, and
 `beeval logout` forgets them. A variable that is set wins.

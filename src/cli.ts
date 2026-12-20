@@ -23,6 +23,7 @@ import { localMessages } from "./local-messages.js";
 import { login, logout, withLogin, type LoginIo } from "./login.js";
 import { EXIT, messagesIn } from "./messages.js";
 import { ensureLicense, type LocalIo } from "./license.js";
+import { withServerKey } from "./server-key.js";
 import { testList, testRun, testStop, type Io } from "./tests.js";
 
 const SWITCHES = new Set(["wait", "json", "all", "help", "headed", "accept-license", "once"]);
@@ -72,9 +73,11 @@ export async function main(
     return EXIT.usage;
   }
   const command = parsed.command.join(" ");
+  const reach = (env: Io["env"]): typeof fetch =>
+    withServerKey(given.fetch, serverOf(parsed, env), env["BEEVAL_SERVER_KEY"]);
   const here = (env = io.env): LocalIo => {
     if (local === undefined) throw new Error("the local commands need a terminal and a browser");
-    return { ...local, env, fetch: io.fetch, out: io.out, err: io.err, language, m: words };
+    return { ...local, env, fetch: reach(env), out: io.out, err: io.err, language, m: words };
   };
   // What `beeval login` kept, beneath the variables that are set (slice C2).
   const signedIn = async (): Promise<LocalIo> => here(await withLogin(io.env));
@@ -95,11 +98,11 @@ export async function main(
     case "logout":
       return logout(here());
     case "test list":
-      return testList(parsed, io);
+      return testList(parsed, { ...io, fetch: reach(io.env) });
     case "test run":
-      return testRun(parsed, io);
+      return testRun(parsed, { ...io, fetch: reach(io.env) });
     case "test stop":
-      return testStop(parsed, io);
+      return testStop(parsed, { ...io, fetch: reach(io.env) });
     default:
       (command === "" ? io.out : io.err)(usage);
       return command === "" ? EXIT.ok : EXIT.usage;

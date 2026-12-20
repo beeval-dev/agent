@@ -37,12 +37,13 @@ execução.
 Toda opção tem uma variável; a opção vale mais. Numa pipeline estes comandos nunca perguntam
 nada.
 
-| Opção      | Variável                             |                                                                     |
-| ---------- | ------------------------------------ | ------------------------------------------------------------------- |
-| `--server` | `BEEVAL_SERVER`                      | opcional: outro servidor do beeval, padrão `https://beeval.dev/api` |
-|            | `BEEVAL_TOKEN`                       | o token de agente ou de CI/CD (segredo)                             |
-| `--lang`   | `BEEVAL_LANG`                        | `en` ou `pt`; padrão: o idioma do seu sistema                       |
-|            | `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` | um proxy, e a autoridade dele se ele inspeciona TLS                 |
+| Opção      | Variável                             |                                                                        |
+| ---------- | ------------------------------------ | ---------------------------------------------------------------------- |
+| `--server` | `BEEVAL_SERVER`                      | opcional: outro servidor do beeval, padrão `https://beeval.dev/api`    |
+|            | `BEEVAL_TOKEN`                       | o token de agente ou de CI/CD (segredo)                                |
+|            | `BEEVAL_SERVER_KEY`                  | opcional: a chave de um servidor atrás de proteção de acesso (segredo) |
+| `--lang`   | `BEEVAL_LANG`                        | `en` ou `pt`; padrão: o idioma do seu sistema                          |
+|            | `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` | um proxy, e a autoridade dele se ele inspeciona TLS                    |
 
 `beeval login [--server <url>]` guarda o servidor e o token para você, e `beeval logout`
 esquece os dois. Uma variável definida vale mais.

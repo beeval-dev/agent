@@ -216,12 +216,8 @@ export interface Analysis {
   result(): AnalysisResult;
 }
 
-export interface Decisions {
-  steps(description: string): Promise<{
-    readonly steps: readonly { readonly order: number; readonly text: string }[];
-    readonly ambiguous: boolean;
-  }>;
-}
+/** Opaque to the command: made by the engine and handed back to it. */
+export type Decisions = object;
 
 export interface Engine {
   readonly version: string;

@@ -55,7 +55,7 @@ function fakeEngine(opened: unknown[]): Engine {
     explore: async (request) => {
       opened.push(request.machine.launcher);
       const server = request.decisions as unknown as { url: string; fetch: typeof fetch };
-      await server.fetch(`${server.url}/local/steps`, {
+      await server.fetch(`${server.url}/local/plan`, {
         method: "POST",
         headers: { authorization: "Bearer agent-token", "content-type": "application/json" },
         body: "{}",
@@ -123,7 +123,7 @@ function setup(
           const path = String(input).replace("https://beeval.test/api", "");
           paths.push(path);
           if (path === "/pipeline/tests") return json(machine.project ? 200 : 401, {});
-          if (path === "/local/steps") {
+          if (path === "/local/plan") {
             const headers = new Headers(init?.headers);
             expect(headers.get("authorization")).toBe("Bearer agent-token");
             jobHeaders.push(headers.get("x-beeval-job"));
