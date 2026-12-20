@@ -41,6 +41,7 @@ import type { ApiCredential, CaseOutcome, Engine, LocalCase, Report } from "./en
 import { loadEngine } from "./engine-loader.js";
 import { EXIT } from "./messages.js";
 import { ensureLicense, type LocalIo } from "./license.js";
+import { siteSession, withState, type SiteState } from "./site-session.js";
 
 const OPTIONS = new Set(["server", "once", "headed", "results", "lang", "accept-license", "help"]);
 const FIRST_WAIT_MS = 2_000;
@@ -352,9 +353,14 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
     }
     // A project token's decisions go as before; an agent's name the job.
     let refusal: { reason: unknown } | null = null;
+    const state =
+      job.case === undefined || browser === null || job.job.kind === "usability-review"
+        ? null
+        : await sessionFor(job, job.case, browser.launcher, post, io, !once);
     const context: Context = {
       engine,
       io,
+      siteSecrets: secretsOfState(state),
       server:
         answer.agent === undefined
           ? server
@@ -365,7 +371,7 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
               }),
             },
       post,
-      launcher: browser?.launcher ?? null,
+      launcher: state === null ? (browser?.launcher ?? null) : withState(browser?.launcher, state),
       playwrightVersion: browser?.version ?? "",
       headed: enabled(parsed, io.env, "headed"),
       resultsDir: join(results, job.job.id),
@@ -393,6 +399,56 @@ interface Context {
   readonly playwrightVersion: string;
   readonly headed: boolean;
   readonly resultsDir: string;
+  /** The values of the site's kept session, to keep out of everything sent. */
+  readonly siteSecrets: readonly string[];
+}
+
+const secretsOfState = (state: SiteState | null): string[] =>
+  state === null
+    ? []
+    : [
+        ...state.cookies.map(({ value }) => value),
+        ...state.origins.flatMap(({ localStorage }) => localStorage.map(({ value }) => value)),
+        // Shorter ones are settings ("true", "en-US"), and hiding them would spoil the record.
+      ].filter((value) => value.length >= 16);
+
+/** D-10-028: the session the site's sign-in left, with the job held while a person signs in. */
+async function sessionFor(
+  job: Job,
+  { targetUrl, scope, locale }: ClaimedCase,
+  launcher: unknown,
+  post: (path: string, body: unknown) => Promise<Answer>,
+  io: ExecutorIo,
+  attended: boolean,
+): Promise<SiteState | null> {
+  let cut = false;
+  const beat = setInterval(
+    () => {
+      void post(`/executor/jobs/${job.job.id}/heartbeat`, { lease: job.job.lease }).then(
+        ({ status, body }) => {
+          if (lostWith(status) || (body as { stop?: unknown } | null)?.stop === true) cut = true;
+        },
+      );
+    },
+    Math.max(1, Math.floor(job.job.leaseSeconds / 3)) * 1000,
+  );
+  const m = io.m.executor;
+  try {
+    return await siteSession(
+      launcher,
+      { targetUrl, domains: scope.domains, locale },
+      {
+        env: io.env,
+        sleep: io.sleep,
+        stopped: () => cut || io.interrupted(),
+        signIn: attended && io.ask !== null ? (host) => io.out(m.signIn(host)) : null,
+        signedIn: () => io.out(m.signedIn),
+        notSignedIn: (host) => io.err(m.notSignedIn(host)),
+      },
+    );
+  } finally {
+    clearInterval(beat);
+  }
 }
 
 /** What a job is, as a claim answers it. */
@@ -605,7 +661,7 @@ async function work(job: Job, with_: Context): Promise<void> {
   const claimedCase = job.case as ClaimedCase;
   const isRun = job.job.kind === "run";
   const title = claimedCase.title;
-  const link = linkJob(job.job, post, redactor(secretsOfJob(job)));
+  const link = linkJob(job.job, post, redactor([...secretsOfJob(job), ...with_.siteSecrets]));
 
   const testCase = localCaseOf(job);
   const machine = {
@@ -697,7 +753,7 @@ async function repair(job: Job, with_: Context): Promise<void> {
   const lease = job.job.lease;
   const base = `/executor/jobs/${job.job.id}`;
   const title = (job.case as ClaimedCase).title;
-  const redact = redactor(secretsOfJob(job));
+  const redact = redactor([...secretsOfJob(job), ...with_.siteSecrets]);
   let lost = false;
   const beat = setInterval(
     () => {

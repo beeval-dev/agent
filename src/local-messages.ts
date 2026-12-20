@@ -55,6 +55,11 @@ reverse engineer it, except where the law does not let a licence forbid that.`,
   executor: {
     waiting: "Waiting for work. Ctrl+C stops.",
     started: (title: string) => `Exploring "${title}".`,
+    signIn: (host: string) =>
+      `The site asks for a sign-in at ${host}. Sign in, in the window that opened, within 5 minutes; the work goes on by itself.`,
+    signedIn: "Signed in. The session is kept on this machine, for the next jobs on this site.",
+    notSignedIn: (host: string) =>
+      `The site asks for a sign-in at ${host}, and nobody signed in. Run the agent in a terminal, without --once, and ask for the work again.`,
     running: (title: string) => `Running "${title}".`,
     reviewing: "Reviewing the usability of the screens a case reached.",
     reviewed: "The usability review finished; the console shows it.",
@@ -138,6 +143,12 @@ fazer engenharia reversa dele, salvo onde a lei não deixa uma licença proibir 
   executor: {
     waiting: "Aguardando trabalho. Ctrl+C para.",
     started: (title) => `Explorando "${title}".`,
+    signIn: (host) =>
+      `O site pede um login em ${host}. Entre, na janela que abriu, em até 5 minutos; o trabalho continua sozinho.`,
+    signedIn:
+      "Login feito. A sessão fica guardada nesta máquina, para os próximos trabalhos neste site.",
+    notSignedIn: (host) =>
+      `O site pede um login em ${host}, e ninguém entrou. Rode o agente num terminal, sem --once, e peça o trabalho de novo.`,
     running: (title) => `Rodando "${title}".`,
     reviewing: "Revisando a usabilidade das telas que um caso alcançou.",
     reviewed: "A revisão de usabilidade terminou; o console mostra.",

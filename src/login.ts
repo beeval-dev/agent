@@ -20,7 +20,8 @@ import type { LocalIo } from "./license.js";
 
 const FILE = "login.json";
 
-async function writePrivate(dir: string, file: string, text: string): Promise<string> {
+/** Writes a file only this user can read, in a folder only this user can open. */
+export async function writePrivate(dir: string, file: string, text: string): Promise<string> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
   const path = join(dir, file);
