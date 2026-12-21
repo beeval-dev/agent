@@ -27,6 +27,7 @@
  * Ctrl+C stops the exploration or the run at the next step, gives the job up
  * so the console shows it interrupted, and ends the command.
  */
+import { watched } from "./live-view.js";
 import { createRequire } from "node:module";
 import { hostname, platform } from "node:os";
 import { join, resolve } from "node:path";
@@ -439,7 +440,18 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
               }),
             },
       post,
-      launcher: state === null ? (browser?.launcher ?? null) : withState(browser?.launcher, state),
+      // An exploration shows the console what its browser shows (the live view).
+      launcher: ((launcher: unknown) =>
+        job.job.kind === "exploration" || job.job.kind === undefined
+          ? watched(launcher, (image) =>
+              post(`/executor/jobs/${job.job.id}/screen`, {
+                lease: job.job.lease,
+                screen: image.toString("base64"),
+              }),
+            )
+          : launcher)(
+        state === null ? (browser?.launcher ?? null) : withState(browser?.launcher, state),
+      ),
       playwrightVersion: browser?.version ?? "",
       headed: enabled(parsed, io.env, "headed"),
       resultsDir: join(results, job.job.id),

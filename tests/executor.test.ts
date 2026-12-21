@@ -431,7 +431,7 @@ describe("beeval executor with a CI/CD token", () => {
   it("opens this package's Chromium for a job that names no browser", async () => {
     const t = setup([() => json(200, JOB)], () => Promise.reject(new Error("never asked")));
     expect(await t.run("--once")).toBe(EXIT.ok);
-    expect(t.opened).toEqual([t.chromium]);
+    expect(t.opened.map((launcher) => (launcher as { name: string }).name)).toEqual(["chromium"]);
     expect(t.jobHeaders).toEqual([null]);
   });
 
