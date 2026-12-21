@@ -160,7 +160,7 @@ describe("a site behind somebody else's sign-in", () => {
       signInOwn: () => void said.push("own"),
     });
     expect(said).toEqual(["own", "in"]);
-    expect(state?.own).toBe(true);
+    expect(state?.signedIn).toBe(true);
     expect(JSON.stringify(state)).toContain("gate");
     expect(readFileSync(join(home, readdirSync(home)[0] as string), "utf8")).not.toContain(
       "the-persons-own",
@@ -168,6 +168,19 @@ describe("a site behind somebody else's sign-in", () => {
     // The next case on the site starts signed in, with nobody asked.
     expect(await siteSession(launcher, own, io(false))).toEqual(state);
     expect(said).toEqual(["own", "in"]);
+  }, 60_000);
+
+  it("does not take a window closed without signing in for a sign-in", async () => {
+    const { said, home, launcher, io } = machine(async (browser) => {
+      await new Promise((settle) => setTimeout(settle, 1500));
+      await browser.contexts()[0]?.pages()[0]?.close();
+    });
+    const own = { ...site, ownSignIn: true };
+    expect(
+      await siteSession(launcher, own, { ...io(true), signInOwn: () => void said.push("own") }),
+    ).toBeNull();
+    expect(said).toEqual(["own", "not in"]);
+    expect(readdirSync(home)).toEqual([]);
   }, 60_000);
 
   it("finds the cases that ask for the person's own sign-in", () => {

@@ -26,8 +26,11 @@ interface Cookie {
 }
 
 export interface SiteState {
-  /** Kept after the person signed in with their own account, as the case asked. */
-  readonly own?: boolean;
+  /**
+   * Kept after the person signed in with their own account, as the case asked.
+   * Agent 1.2.6 wrote `own` for a window closed without a sign-in; it is not read.
+   */
+  readonly signedIn?: boolean;
   readonly cookies: readonly Cookie[];
   readonly origins: readonly {
     readonly origin: string;
@@ -128,7 +131,8 @@ async function kept(env: Env, site: Site): Promise<SiteState | null> {
 
 /** The same launcher, whose contexts start with the session. */
 export function withState(launcher: unknown, kept: SiteState): unknown {
-  const { own: _own, ...state } = kept;
+  const { signedIn: _signedIn, ...state } = kept as SiteState & { own?: boolean };
+  delete (state as { own?: boolean }).own;
   return {
     launch: async (options?: object) => {
       const browser = await (launcher as Opens).launch(options);
@@ -264,14 +268,26 @@ async function askPerson(
     });
     let back = 0;
     let held: SiteState | null = null;
+    /** The site's cookies the first time the window was read: what it sets for any visitor. */
+    let visitor: Set<string> | null = null;
+    const key = ({ name, value }: Cookie) => `${name}=${value}`;
     const limit = untilClosed ? 2 * SIGN_IN_WAIT_MS : SIGN_IN_WAIT_MS;
     for (let waited = 0; waited < limit && !io.stopped(); waited += LOOK_EVERY_MS) {
       const open = context.pages().filter((page) => !page.isClosed());
-      if (open.length === 0) return held;
+      if (open.length === 0) {
+        // A window closed as it opened is not a sign-in: the site set nothing new.
+        if (untilClosed && !(held?.cookies ?? []).some((cookie) => !visitor?.has(key(cookie)))) {
+          return null;
+        }
+        return held;
+      }
       if (untilClosed) {
         // Read without opening anything: `storageState` opens a hidden page per
         // origin to read its storage, and the window flickered with them.
         const on = open.find((page) => allows(site.domains, hostOf(page.url())));
+        // Sent to a sign-in elsewhere before the site showed: nothing was set yet
+        // but what this machine already kept.
+        if (on === undefined) visitor ??= new Set((kept?.cookies ?? []).map(key));
         if (on !== undefined) {
           const origin = new URL(on.url()).origin;
           const storage = await on
@@ -287,6 +303,7 @@ async function askPerson(
               },
               site,
             );
+            visitor ??= new Set(held.cookies.map(key));
           }
         }
         await io.sleep(OWN_LOOK_EVERY_MS);
@@ -315,7 +332,7 @@ export async function siteSession(
 ): Promise<SiteState | null> {
   try {
     const state = await kept(io.env, site);
-    if (site.ownSignIn === true && state?.own !== true) {
+    if (site.ownSignIn === true && state?.signedIn !== true) {
       const host = hostOf(site.targetUrl);
       if (io.signIn === null) {
         io.notSignedIn(host);
@@ -323,11 +340,17 @@ export async function siteSession(
       }
       (io.signInOwn ?? io.signIn)(host);
       const fresh = await askPerson(launcher, site, io, true, state);
-      if (fresh === null || fresh.cookies.length === 0) {
+      // Signed in means the site set something new while the window was open:
+      // a window closed as it opened is not a sign-in.
+      const before = new Set((state?.cookies ?? []).map(({ name, value }) => `${name}=${value}`));
+      if (
+        fresh === null ||
+        !fresh.cookies.some(({ name, value }) => !before.has(`${name}=${value}`))
+      ) {
         if (!io.stopped()) io.notSignedIn(host);
         return state;
       }
-      const own = { ...fresh, own: true };
+      const own = { ...fresh, signedIn: true };
       await writePrivate(localDir(io.env), fileOf(site), `${JSON.stringify(own)}\n`);
       io.signedIn();
       return own;
