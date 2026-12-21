@@ -4,6 +4,7 @@
  * stops when revoked, and that a CI/CD token's executor works as before. The
  * engine, the server and the browsers are fakes.
  */
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -86,6 +87,8 @@ function setup(
   machine: { chromium: boolean; project: boolean } = { chromium: true, project: true },
   /** How the server answers a decision. */
   decision: () => Response = () => json(200, {}),
+  /** How the server answers for its engine, when the test is about that. */
+  engine?: () => Response,
 ) {
   /** The `X-Beeval-Job` of each decision, null when it had none. */
   const jobHeaders: (string | null)[] = [];
@@ -122,6 +125,7 @@ function setup(
         fetch: async (input, init) => {
           const path = String(input).replace("https://beeval.test/api", "");
           paths.push(path);
+          if (path === "/local/engine" && engine !== undefined) return engine();
           if (path === "/pipeline/tests") return json(machine.project ? 200 : 401, {});
           if (path === "/local/plan") {
             const headers = new Headers(init?.headers);
@@ -224,6 +228,36 @@ describe("beeval executor with an agent token", () => {
     expect(t.opened.map((launcher) => (launcher as { name: string }).name)).toEqual([
       "firefox-latest",
     ]);
+  });
+
+  it("asks the server for its engine again before each job, so a fix needs no restart", async () => {
+    const t = setup(
+      [
+        agentAnswer(["firefox-latest"]),
+        agentAnswer(["firefox-latest"], { ...JOB, browser: "firefox-latest" }),
+      ],
+      (browser) => Promise.resolve({ launcher: launcherOf(browser), version: "1.65.1" }),
+      { BEEVAL_ENGINE_PATH: "" },
+      undefined,
+      undefined,
+      // A new engine each time it is asked, as after a deploy between the two.
+      (() => {
+        let sent = 0;
+        return () => {
+          const bytes = new TextEncoder().encode(`/* engine ${String((sent += 1))} */`);
+          const digest = createHash("sha256").update(bytes).digest("hex");
+          return new Response(bytes, {
+            status: 200,
+            headers: { "x-beeval-engine-version": "1.0.0", "x-beeval-engine-sha256": digest },
+          });
+        };
+      })(),
+    );
+    await t.run();
+    // At the start, then before the job: each download is announced.
+    expect(t.paths.filter((path) => path === "/local/engine")).toHaveLength(2);
+    expect(t.out.filter((line) => line.includes("1.0.0"))).toHaveLength(2);
+    expect(t.opened).toHaveLength(1);
   });
 
   it("names the job it holds on every decision", async () => {

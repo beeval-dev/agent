@@ -26,6 +26,8 @@ interface Cookie {
 }
 
 export interface SiteState {
+  /** Kept after the person signed in with their own account, as the case asked. */
+  readonly own?: boolean;
   readonly cookies: readonly Cookie[];
   readonly origins: readonly {
     readonly origin: string;
@@ -61,8 +63,23 @@ export interface Site {
   /** The hosts the case allows, `*.` in front for every host beneath one. */
   readonly domains: readonly string[];
   readonly locale: string;
+  /**
+   * The case asks the person to sign in with their own account, and gives beeval
+   * none to type. The window then opens on the site itself, before the job, and
+   * stays open until the person closes it.
+   */
+  readonly ownSignIn?: boolean;
 }
 
+/** "enter your own staging credentials", "suas próprias credenciais": a sign-in only the person can do. */
+const OWN_SIGN_IN =
+  /\b(?:enter|use|with|type|using)\s+(?:your|their)\s+own\b[^.]{0,40}?\b(?:credentials?|account|password|log ?in|sign-?in)|\b(?:log|sign)\s+in\b[^.]{0,40}?\byour own\b|\bsuas?\s+pr[oó]pri[ao]s?\s+(?:credenciais|conta|senha|login)/i;
+
+export function asksOwnSignIn(steps: readonly { readonly text: string }[]): boolean {
+  return steps.some(({ text }) => OWN_SIGN_IN.test(text));
+}
+
+const EMPTY: SiteState = { cookies: [], origins: [] };
 const SIGN_IN_WAIT_MS = 5 * 60_000;
 const LOOK_EVERY_MS = 500;
 /** How long an address is watched before it is where the browser stays. */
@@ -106,7 +123,8 @@ async function kept(env: Env, site: Site): Promise<SiteState | null> {
 }
 
 /** The same launcher, whose contexts start with the session. */
-export function withState(launcher: unknown, state: SiteState): unknown {
+export function withState(launcher: unknown, kept: SiteState): unknown {
+  const { own: _own, ...state } = kept;
   return {
     launch: async (options?: object) => {
       const browser = await (launcher as Opens).launch(options);
@@ -176,6 +194,8 @@ export interface SiteIo {
   readonly stopped: () => boolean;
   /** Null where nobody is at the machine to sign in. */
   readonly signIn: ((host: string) => void) | null;
+  /** Said instead of `signIn` when the case asks for the person's own account. */
+  readonly signInOwn?: (host: string) => void;
   readonly window?: SignInWindow;
   readonly signedIn: () => void;
   readonly notSignedIn: (host: string) => void;
@@ -209,8 +229,17 @@ async function leadsTo(
   }
 }
 
-/** The session once the person is back on the site, or null when they gave up. */
-async function askPerson(launcher: unknown, site: Site, io: SiteIo): Promise<SiteState | null> {
+/**
+ * The session once the person is back on the site, or null when they gave up.
+ * With `untilClosed`, the person says they are done by closing the window, and
+ * the session is what it held at that moment.
+ */
+async function askPerson(
+  launcher: unknown,
+  site: Site,
+  io: SiteIo,
+  untilClosed = false,
+): Promise<SiteState | null> {
   const own = (await io.window?.(site.locale)) ?? null;
   const browser = own === null ? await (launcher as Opens).launch({ headless: false }) : null;
   try {
@@ -219,9 +248,18 @@ async function askPerson(launcher: unknown, site: Site, io: SiteIo): Promise<Sit
     const first = context.pages()[0] ?? (await context.newPage());
     await first.goto(site.targetUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     let back = 0;
-    for (let waited = 0; waited < SIGN_IN_WAIT_MS && !io.stopped(); waited += LOOK_EVERY_MS) {
+    let held: SiteState | null = null;
+    const limit = untilClosed ? 2 * SIGN_IN_WAIT_MS : SIGN_IN_WAIT_MS;
+    for (let waited = 0; waited < limit && !io.stopped(); waited += LOOK_EVERY_MS) {
       const open = context.pages().filter((page) => !page.isClosed());
-      if (open.length === 0) return null;
+      if (open.length === 0) return held;
+      if (untilClosed) {
+        if (open.some((page) => allows(site.domains, hostOf(page.url())))) {
+          held = ofSite(await context.storageState().catch(() => held ?? EMPTY), site);
+        }
+        await io.sleep(LOOK_EVERY_MS);
+        continue;
+      }
       // The sign-in may end in a tab of its own.
       back = open.some((page) => allows(site.domains, hostOf(page.url()))) ? back + 1 : 0;
       if (back * LOOK_EVERY_MS > SETTLE_MS) return ofSite(await context.storageState(), site);
@@ -245,6 +283,23 @@ export async function siteSession(
 ): Promise<SiteState | null> {
   try {
     const state = await kept(io.env, site);
+    if (site.ownSignIn === true && state?.own !== true) {
+      const host = hostOf(site.targetUrl);
+      if (io.signIn === null) {
+        io.notSignedIn(host);
+        return state;
+      }
+      (io.signInOwn ?? io.signIn)(host);
+      const fresh = await askPerson(launcher, site, io, true);
+      if (fresh === null || fresh.cookies.length === 0) {
+        if (!io.stopped()) io.notSignedIn(host);
+        return state;
+      }
+      const own = { ...fresh, own: true };
+      await writePrivate(localDir(io.env), fileOf(site), `${JSON.stringify(own)}\n`);
+      io.signedIn();
+      return own;
+    }
     const host = await leadsTo(launcher, site, state, io);
     if (host === null || io.stopped()) return state;
     if (io.signIn === null) {

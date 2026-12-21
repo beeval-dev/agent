@@ -41,7 +41,7 @@ import type { ApiCredential, CaseOutcome, Engine, LocalCase, Report } from "./en
 import { loadEngine } from "./engine-loader.js";
 import { EXIT } from "./messages.js";
 import { ensureLicense, type LocalIo } from "./license.js";
-import { siteSession, withState, type SiteState } from "./site-session.js";
+import { asksOwnSignIn, siteSession, withState, type SiteState } from "./site-session.js";
 
 const OPTIONS = new Set(["server", "once", "headed", "results", "lang", "accept-license", "help"]);
 const FIRST_WAIT_MS = 2_000;
@@ -245,7 +245,7 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
     io.err(m.notFinished.unreachable);
     return EXIT.unreachable;
   }
-  const engine = loaded.engine;
+  let engine = loaded.engine;
   if (loaded.downloaded) io.out(m.engineDownloaded(engine.version));
   const accepted = await ensureLicense(parsed, io, engine);
   if (accepted !== null) return accepted;
@@ -332,6 +332,22 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
     }
     wait = FIRST_WAIT_MS;
     const job = answer as Job;
+    // A fix the server took since this agent started reaches the next job
+    // without anyone restarting it. Unchanged, the server answers 304 and
+    // nothing is downloaded; unreachable, the engine in hand goes on.
+    const newer = await loadEngine(io, server);
+    if (newer.ok && newer.downloaded) {
+      io.out(m.engineDownloaded(newer.engine.version));
+      const again = await ensureLicense(parsed, io, newer.engine);
+      if (again !== null) {
+        await post(`/executor/jobs/${job.job.id}/fail`, {
+          lease: job.job.lease,
+          error: "the engine's new licence was not accepted on the executor's machine",
+        });
+        return again;
+      }
+      engine = newer.engine;
+    }
     let browser: { readonly launcher: unknown; readonly version: string } | null = null;
     if (job.job.kind !== "usability-review") {
       if (job.browser !== undefined) {
@@ -415,7 +431,7 @@ const secretsOfState = (state: SiteState | null): string[] =>
 /** D-10-028: the session the site's sign-in left, with the job held while a person signs in. */
 async function sessionFor(
   job: Job,
-  { targetUrl, scope, locale }: ClaimedCase,
+  { targetUrl, scope, locale, steps }: ClaimedCase,
   launcher: unknown,
   post: (path: string, body: unknown) => Promise<Answer>,
   io: ExecutorIo,
@@ -436,13 +452,19 @@ async function sessionFor(
   try {
     return await siteSession(
       launcher,
-      { targetUrl, domains: scope.domains, locale },
+      {
+        targetUrl,
+        domains: scope.domains,
+        locale,
+        ownSignIn: job.credential == null && asksOwnSignIn(steps ?? []),
+      },
       {
         env: io.env,
         sleep: io.sleep,
         stopped: () => cut || io.interrupted(),
         signIn: attended && io.ask !== null ? (host) => io.out(m.signIn(host)) : null,
         ...(io.window === undefined ? {} : { window: io.window }),
+        signInOwn: (host) => io.out(m.signInOwn(host)),
         signedIn: () => io.out(m.signedIn),
         notSignedIn: (host) => io.err(m.notSignedIn(host)),
       },

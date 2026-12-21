@@ -57,6 +57,8 @@ reverse engineer it, except where the law does not let a licence forbid that.`,
     started: (title: string) => `Exploring "${title}".`,
     signIn: (host: string) =>
       `The site asks for a sign-in at ${host}. Sign in, in the window that opened, within 5 minutes; the work goes on by itself.`,
+    signInOwn: (host: string) =>
+      `The case asks you to sign in to ${host} with your own account. Sign in, in the window that opened, and close the window when you are in; the work goes on by itself.`,
     signedIn: "Signed in. The session is kept on this machine, for the next jobs on this site.",
     notSignedIn: (host: string) =>
       `The site asks for a sign-in at ${host}, and nobody signed in. Run the agent in a terminal, without --once, and ask for the work again.`,
@@ -145,6 +147,8 @@ fazer engenharia reversa dele, salvo onde a lei não deixa uma licença proibir 
     started: (title) => `Explorando "${title}".`,
     signIn: (host) =>
       `O site pede um login em ${host}. Entre, na janela que abriu, em até 5 minutos; o trabalho continua sozinho.`,
+    signInOwn: (host) =>
+      `O caso pede que você entre em ${host} com a sua própria conta. Entre, na janela que abriu, e feche a janela quando estiver dentro; o trabalho continua sozinho.`,
     signedIn:
       "Login feito. A sessão fica guardada nesta máquina, para os próximos trabalhos neste site.",
     notSignedIn: (host) =>

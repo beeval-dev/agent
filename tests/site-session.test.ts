@@ -15,6 +15,7 @@ import {
   installedWindow,
   ofSite,
   siteSession,
+  asksOwnSignIn,
   withState,
   type Site,
 } from "../src/site-session.js";
@@ -144,6 +145,40 @@ describe("a site behind somebody else's sign-in", () => {
     expect(await page.textContent("h1")).toBe("The shop");
     await opened.close();
   }, 60_000);
+
+  it("asks for the person's own account when the case says so, and keeps it once they close the window", async () => {
+    const { said, home, launcher, io } = machine(async (browser) => {
+      const page = browser.contexts()[0]?.pages()[0];
+      await page?.click("a");
+      await page?.waitForURL(/localhost/);
+      await new Promise((settle) => setTimeout(settle, 1500));
+      await page?.close();
+    });
+    const own = { ...site, ownSignIn: true };
+    const state = await siteSession(launcher, own, {
+      ...io(true),
+      signInOwn: () => void said.push("own"),
+    });
+    expect(said).toEqual(["own", "in"]);
+    expect(state?.own).toBe(true);
+    expect(JSON.stringify(state)).toContain("gate");
+    expect(readFileSync(join(home, readdirSync(home)[0] as string), "utf8")).not.toContain(
+      "the-persons-own",
+    );
+    // The next case on the site starts signed in, with nobody asked.
+    expect(await siteSession(launcher, own, io(false))).toEqual(state);
+    expect(said).toEqual(["own", "in"]);
+  }, 60_000);
+
+  it("finds the cases that ask for the person's own sign-in", () => {
+    expect(
+      asksOwnSignIn([
+        { text: "If a login page appears, enter your own staging credentials and continue." },
+      ]),
+    ).toBe(true);
+    expect(asksOwnSignIn([{ text: "Entre com suas próprias credenciais." }])).toBe(true);
+    expect(asksOwnSignIn([{ text: "Click Log in." }])).toBe(false);
+  });
 
   it("keeps nothing when the person closes the window, or nobody is there", async () => {
     const { said, home, launcher, io } = machine(async (browser) => {
