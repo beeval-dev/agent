@@ -501,6 +501,16 @@ async function sessionFor(
     Math.max(1, Math.floor(job.job.leaseSeconds / 3)) * 1000,
   );
   const m = io.m.executor;
+  // The console shows where the person is to sign in while the window is open.
+  let waitingAt: string | null = null;
+  const waiting = (host: string | null, screen?: Buffer): void => {
+    waitingAt = host;
+    void post(`/executor/jobs/${job.job.id}/heartbeat`, {
+      lease: job.job.lease,
+      signIn: host,
+      ...(screen === undefined ? {} : { screen: screen.toString("base64") }),
+    });
+  };
   try {
     return await siteSession(
       launcher,
@@ -518,12 +528,27 @@ async function sessionFor(
         // in the background opens on the machine's screen.
         signIn:
           attended && (io.ask !== null || io.env["BEEVAL_SUPERVISED"] === "1")
-            ? (host) => io.out(m.signIn(host))
+            ? (host) => {
+                waiting(host);
+                io.out(m.signIn(host));
+              }
             : null,
         ...(io.window === undefined ? {} : { window: io.window }),
-        signInOwn: (host) => io.out(m.signInOwn(host)),
-        signedIn: () => io.out(m.signedIn),
-        notSignedIn: (host) => io.err(m.notSignedIn(host)),
+        signInOwn: (host) => {
+          waiting(host);
+          io.out(m.signInOwn(host));
+        },
+        signedIn: () => {
+          waiting(null);
+          io.out(m.signedIn);
+        },
+        notSignedIn: (host) => {
+          waiting(null);
+          io.err(m.notSignedIn(host));
+        },
+        showing: (image) => {
+          if (waitingAt !== null) waiting(waitingAt, image);
+        },
       },
     );
   } finally {

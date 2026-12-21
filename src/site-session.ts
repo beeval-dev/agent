@@ -43,6 +43,7 @@ interface Page {
   url(): string;
   isClosed(): boolean;
   evaluate<T>(script: () => T): Promise<T>;
+  screenshot(options: object): Promise<Buffer>;
 }
 
 export interface BrowserContext {
@@ -84,6 +85,9 @@ const OWN_SIGN_IN =
 export function asksOwnSignIn(steps: readonly { readonly text: string }[]): boolean {
   return steps.some(({ text }) => OWN_SIGN_IN.test(text));
 }
+
+/** How often the console is sent what the window shows. */
+const SHOW_EVERY_MS = 3_000;
 
 /** How often the window of an own sign-in is read while it is open. */
 const OWN_LOOK_EVERY_MS = 1_000;
@@ -209,6 +213,8 @@ export interface SiteIo {
   readonly window?: SignInWindow;
   readonly signedIn: () => void;
   readonly notSignedIn: (host: string) => void;
+  /** What the window shows while the person is waited for, so the console can show it. */
+  readonly showing?: (image: Buffer) => void;
 }
 
 /** The host outside the case where the site's address ends, or null when it stays in. */
@@ -272,8 +278,21 @@ async function askPerson(
     let visitor: Set<string> | null = null;
     const key = ({ name, value }: Cookie) => `${name}=${value}`;
     const limit = untilClosed ? 2 * SIGN_IN_WAIT_MS : SIGN_IN_WAIT_MS;
+    let shownAt = 0;
     for (let waited = 0; waited < limit && !io.stopped(); waited += LOOK_EVERY_MS) {
       const open = context.pages().filter((page) => !page.isClosed());
+      const front = open.at(-1);
+      if (
+        io.showing !== undefined &&
+        front !== undefined &&
+        Date.now() - shownAt >= SHOW_EVERY_MS
+      ) {
+        shownAt = Date.now();
+        const image = await Promise.resolve()
+          .then(() => front.screenshot({ type: "jpeg", quality: 60, timeout: 5_000 }))
+          .catch(() => null);
+        if (image !== null) io.showing(image);
+      }
       if (open.length === 0) {
         // A window closed as it opened is not a sign-in: the site set nothing new.
         if (untilClosed && !(held?.cookies ?? []).some((cookie) => !visitor?.has(key(cookie)))) {
