@@ -514,7 +514,12 @@ async function sessionFor(
         env: io.env,
         sleep: io.sleep,
         stopped: () => cut || io.interrupted(),
-        signIn: attended && io.ask !== null ? (host) => io.out(m.signIn(host)) : null,
+        // A person is there to sign in at a terminal, or at the window an agent
+        // in the background opens on the machine's screen.
+        signIn:
+          attended && (io.ask !== null || io.env["BEEVAL_SUPERVISED"] === "1")
+            ? (host) => io.out(m.signIn(host))
+            : null,
         ...(io.window === undefined ? {} : { window: io.window }),
         signInOwn: (host) => io.out(m.signInOwn(host)),
         signedIn: () => io.out(m.signedIn),
