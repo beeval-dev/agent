@@ -39,12 +39,15 @@ interface Page {
   goto(url: string, options: object): Promise<unknown>;
   url(): string;
   isClosed(): boolean;
+  evaluate<T>(script: () => T): Promise<T>;
 }
 
 export interface BrowserContext {
   newPage(): Promise<Page>;
   pages(): Page[];
   storageState(): Promise<SiteState>;
+  cookies(): Promise<Cookie[]>;
+  addCookies(cookies: readonly Cookie[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -79,7 +82,8 @@ export function asksOwnSignIn(steps: readonly { readonly text: string }[]): bool
   return steps.some(({ text }) => OWN_SIGN_IN.test(text));
 }
 
-const EMPTY: SiteState = { cookies: [], origins: [] };
+/** How often the window of an own sign-in is read while it is open. */
+const OWN_LOOK_EVERY_MS = 1_000;
 const SIGN_IN_WAIT_MS = 5 * 60_000;
 const LOOK_EVERY_MS = 500;
 /** How long an address is watched before it is where the browser stays. */
@@ -174,6 +178,8 @@ export function installedWindow(
           newPage: () => context.newPage(),
           pages: () => context.pages(),
           storageState: () => context.storageState(),
+          cookies: () => context.cookies(),
+          addCookies: (cookies) => context.addCookies([...cookies]),
           close: async () => {
             await context.close().catch(() => undefined);
             await forget();
@@ -239,14 +245,23 @@ async function askPerson(
   site: Site,
   io: SiteIo,
   untilClosed = false,
+  kept: SiteState | null = null,
 ): Promise<SiteState | null> {
   const own = (await io.window?.(site.locale)) ?? null;
   const browser = own === null ? await (launcher as Opens).launch({ headless: false }) : null;
   try {
     const context =
       own ?? (await (browser as Browser).newContext({ locale: site.locale, viewport: null }));
+    // What this machine already keeps for the site (a deployment's own gate,
+    // say) is in the window, so the person signs in only where nothing is kept.
+    if (kept !== null) await context.addCookies(kept.cookies).catch(() => undefined);
     const first = context.pages()[0] ?? (await context.newPage());
-    await first.goto(site.targetUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    // An own sign-in starts where the site's visitors start, not on a page that
+    // sends them there.
+    await first.goto(untilClosed ? new URL(site.targetUrl).origin : site.targetUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 30_000,
+    });
     let back = 0;
     let held: SiteState | null = null;
     const limit = untilClosed ? 2 * SIGN_IN_WAIT_MS : SIGN_IN_WAIT_MS;
@@ -254,10 +269,27 @@ async function askPerson(
       const open = context.pages().filter((page) => !page.isClosed());
       if (open.length === 0) return held;
       if (untilClosed) {
-        if (open.some((page) => allows(site.domains, hostOf(page.url())))) {
-          held = ofSite(await context.storageState().catch(() => held ?? EMPTY), site);
+        // Read without opening anything: `storageState` opens a hidden page per
+        // origin to read its storage, and the window flickered with them.
+        const on = open.find((page) => allows(site.domains, hostOf(page.url())));
+        if (on !== undefined) {
+          const origin = new URL(on.url()).origin;
+          const storage = await on
+            .evaluate(() => Object.entries(localStorage).map(([name, value]) => ({ name, value })))
+            .catch(() => null);
+          const cookies = await context.cookies().catch(() => null);
+          if (cookies !== null) {
+            held = ofSite(
+              {
+                cookies,
+                origins:
+                  storage === null ? (held?.origins ?? []) : [{ origin, localStorage: storage }],
+              },
+              site,
+            );
+          }
         }
-        await io.sleep(LOOK_EVERY_MS);
+        await io.sleep(OWN_LOOK_EVERY_MS);
         continue;
       }
       // The sign-in may end in a tab of its own.
@@ -290,7 +322,7 @@ export async function siteSession(
         return state;
       }
       (io.signInOwn ?? io.signIn)(host);
-      const fresh = await askPerson(launcher, site, io, true);
+      const fresh = await askPerson(launcher, site, io, true, state);
       if (fresh === null || fresh.cookies.length === 0) {
         if (!io.stopped()) io.notSignedIn(host);
         return state;
