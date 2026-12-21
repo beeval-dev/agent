@@ -132,7 +132,8 @@ interface Job {
 
 /** What a claim answers an agent beside its job, if any (slice F3). */
 interface Claimed {
-  readonly agent?: { readonly browsers?: readonly unknown[] };
+  /** `version`: the one the installation wants its agents on, when it names one. */
+  readonly agent?: { readonly browsers?: readonly unknown[]; readonly version?: unknown };
   readonly job?: unknown;
 }
 
@@ -144,6 +145,33 @@ export function systemName(name: string = platform()): string {
 }
 
 /** How this machine names itself to beeval on every claim (slice F3). */
+/** How often a running agent looks for a new version of itself on npm. */
+const UPDATE_EVERY_MS = 15 * 60_000;
+const RELEASE = /^\d+\.\d+\.\d+$/;
+
+/** The version npm calls latest, or null when it cannot be read. */
+async function latestVersion(fetchIt: typeof fetch): Promise<string | null> {
+  try {
+    const answer = await fetchIt("https://registry.npmjs.org/@beeval/agent/latest", {
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!answer.ok) return null;
+    const version = ((await answer.json()) as { version?: unknown }).version;
+    return typeof version === "string" && RELEASE.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `a` is a later release than `b`, both plain `x.y.z`. */
+export function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(/[.-]/).slice(0, 3).map(Number));
+  for (let i = 0; i < 3; i += 1) {
+    if ((x?.[i] ?? 0) !== (y?.[i] ?? 0)) return (x?.[i] ?? 0) > (y?.[i] ?? 0);
+  }
+  return false;
+}
+
 export function identity(): { name: string; os: string; version: string } {
   return { name: hostname().trim().slice(0, 100) || "unknown", os: systemName(), version: VERSION };
 }
@@ -307,7 +335,26 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
   );
   io.out(m.executor.waiting);
   let wait = FIRST_WAIT_MS;
+  // A long-running agent changes version by itself, between jobs: to the one
+  // the installation names as soon as it names it, up or down; else to npm's
+  // latest, looked for every quarter of an hour.
+  const updates = io.relaunch !== undefined && !once && io.env["BEEVAL_NO_UPDATE"] !== "1";
+  let lookedForUpdate = io.now().getTime();
+  let wanted: string | null = null;
+  const nextVersion = async (): Promise<string | null> => {
+    if (!updates) return null;
+    if (wanted !== null) return wanted === VERSION ? null : wanted;
+    if (io.now().getTime() - lookedForUpdate < UPDATE_EVERY_MS) return null;
+    lookedForUpdate = io.now().getTime();
+    const latest = await latestVersion(io.fetch);
+    return latest !== null && isNewer(latest, VERSION) ? latest : null;
+  };
   while (!io.interrupted()) {
+    const next = await nextVersion();
+    if (next !== null && io.relaunch !== undefined) {
+      io.out(m.updating(VERSION, next));
+      return io.relaunch(next);
+    }
     const told = Object.keys(states).length;
     const claimed = await post("/executor/claim", {
       kinds: engine.repair === undefined ? KINDS : [...KINDS, "repair"],
@@ -321,10 +368,15 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
     }
     const answer = claimed.status === 200 ? (claimed.body as Claimed | null) : null;
     prepare(answer?.agent?.browsers ?? []);
+    const named = answer?.agent?.version;
+    if (claimed.status === 200) {
+      wanted = typeof named === "string" && RELEASE.test(named) ? named : null;
+    }
     if (answer === null || answer.job === null || answer.job === undefined) {
       // Nothing to do, or a server that did not answer: ask again, later each
       // time, and soon again once a browser became ready or failed.
       if (once && (claimed.status === 204 || claimed.status === 200)) break;
+      if (updates && wanted !== null && wanted !== VERSION) continue;
       await io.sleep(wait);
       wait =
         Object.keys(states).length !== told ? FIRST_WAIT_MS : Math.min(wait * 2, LONGEST_WAIT_MS);

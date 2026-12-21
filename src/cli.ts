@@ -7,30 +7,52 @@
  * At a terminal, the agent asks one thing, once per machine: whether the
  * engine's licence is accepted. `--accept-license` answers it.
  */
-import { existsSync, realpathSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, UsageError, serverOf, type Parsed } from "./args.js";
 import { browserPreparer } from "./agent-browsers.js";
 import { run } from "./agent/processes.js";
 import { executor } from "./executor.js";
 import { importFile, loadEngine, localDir } from "./engine-loader.js";
 import { languageOf } from "./locale.js";
-import { localMessages } from "./local-messages.js";
+import { localMessages, type LocalMessages } from "./local-messages.js";
 import { login, logout, withLogin, type LoginIo } from "./login.js";
 import { EXIT, messagesIn } from "./messages.js";
 import { ensureLicense, type LocalIo } from "./license.js";
 import { withServerKey } from "./server-key.js";
 import { installedWindow } from "./site-session.js";
+import { nextFile, supervise, UPDATE } from "./supervisor.js";
 import { testList, testRun, testStop, type Io } from "./tests.js";
 
-const SWITCHES = new Set(["wait", "json", "all", "help", "headed", "accept-license", "once"]);
+const SWITCHES = new Set([
+  "wait",
+  "json",
+  "all",
+  "help",
+  "headed",
+  "accept-license",
+  "once",
+  "background",
+  "stop",
+]);
 
 /** What the local commands need beyond the agent's: a terminal, a browser, a clock. */
 export type Local = Omit<LocalIo, "out" | "err" | "env" | "fetch" | "language" | "m"> & {
+  /** Starts the supervised agent in the background, or stops it. */
+  readonly background?: (stop: boolean, m: LocalMessages, io: Io) => Promise<number>;
   /** Reads a secret without echo, or from piped standard input (slice C2). */
   readonly secret?: LoginIo["secret"];
 };
@@ -90,6 +112,10 @@ export async function main(
     case "accept-license":
       return acceptLicenseCommand(parsed, await signedIn());
     case "executor":
+      if (parsed.flags.has("background") || parsed.flags.has("stop")) {
+        if (local?.background === undefined) throw new Error("the background needs a terminal");
+        return local.background(parsed.flags.has("stop"), words, io);
+      }
       return executor(parsed, { ...(await signedIn()), sleep: io.sleep });
     case "login":
       return login(parsed, {
@@ -146,9 +172,95 @@ async function readSecret(question: string): Promise<string | null> {
   }
 }
 
+/** `npx` starting `version` of this package with these arguments. */
+function fromNpm(version: string, args: readonly string[]): ChildProcess {
+  return spawn("npx", ["-y", `@beeval/agent@${version}`, ...args], {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+}
+
+function wait(child: ChildProcess): Promise<number> {
+  return new Promise((done) => {
+    child.on("exit", (code) => done(code ?? 1));
+    child.on("error", () => done(1));
+  });
+}
+
+const pidFile = (): string => join(localDir(process.env), "agent.pid");
+
+function running(): number | null {
+  try {
+    const pid = Number(readFileSync(pidFile(), "utf8"));
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return null;
+  }
+}
+
+/** `executor --background` and `executor --stop`. */
+async function background(stop: boolean, m: LocalMessages, io: Io): Promise<number> {
+  const pid = running();
+  if (stop) {
+    if (pid === null) {
+      io.out(m.noBackground);
+      return EXIT.ok;
+    }
+    process.kill(pid, "SIGTERM");
+    rmSync(pidFile(), { force: true });
+    io.out(m.stoppedBackground);
+    return EXIT.ok;
+  }
+  if (pid !== null) {
+    io.err(m.alreadyBackground(pid));
+    return EXIT.usage;
+  }
+  const dir = localDir(process.env);
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "agent.log");
+  const out = openSync(log, "a");
+  const args = process.argv.slice(2).filter((arg) => arg !== "--background" && arg !== "executor");
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "supervise", ...args], {
+    detached: true,
+    stdio: ["ignore", out, out],
+    env: { ...process.env, BEEVAL_SUPERVISED: "1" },
+    windowsHide: true,
+  });
+  writeFileSync(pidFile(), String(child.pid));
+  child.unref();
+  io.out(m.background(log));
+  return EXIT.ok;
+}
+
+/** The hidden `supervise` command: keeps the agent running and moves it between versions. */
+async function supervisor(args: readonly string[]): Promise<number> {
+  let current: ChildProcess | null = null;
+  let stopped = false;
+  process.on("SIGTERM", () => {
+    stopped = true;
+    current?.kill("SIGINT");
+  });
+  const here = fileURLToPath(import.meta.url);
+  return supervise(localDir(process.env), {
+    start: (version) => {
+      current =
+        version === null
+          ? spawn(process.execPath, [here, "executor", ...args], { stdio: "inherit" })
+          : fromNpm(version, ["executor", ...args]);
+      return wait(current);
+    },
+    sleep: (ms) => new Promise((settle) => setTimeout(settle, ms)),
+    log: (line) => process.stdout.write(`${new Date().toISOString()} supervisor: ${line}\n`),
+    stopped: () => stopped,
+  });
+}
+
 const entry = process.argv[1];
 const direct = entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href;
-if (direct) {
+if (direct && process.argv[2] === "supervise") {
+  process.exitCode = await supervisor(process.argv.slice(3));
+} else if (direct) {
   let interrupted = false;
   process.on("SIGINT", () => {
     // The second Ctrl+C ends the process; the first lets the run close the browser.
@@ -189,6 +301,16 @@ if (direct) {
     importModule: importFile,
     interrupted: () => interrupted,
     now: () => new Date(),
+    // Supervised, the supervisor starts the new version; in a terminal, this
+    // process starts it and waits, so the terminal and Ctrl+C stay as they were.
+    relaunch: (version) => {
+      if (process.env["BEEVAL_SUPERVISED"] === "1") {
+        writeFileSync(nextFile(localDir(process.env)), version);
+        return Promise.resolve(UPDATE);
+      }
+      return wait(fromNpm(version, process.argv.slice(2)));
+    },
+    background: (stop, m, io) => background(stop, m, io),
   };
   process.exitCode = await main(
     process.argv.slice(2),

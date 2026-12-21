@@ -16,7 +16,7 @@ import {
 } from "../src/agent-browsers.js";
 import { main, type Local } from "../src/cli.js";
 import type { CaseOutcome, Engine } from "../src/engine-api.js";
-import { identity, redactor } from "../src/executor.js";
+import { identity, isNewer, redactor } from "../src/executor.js";
 import { EXIT } from "../src/messages.js";
 
 const JOB = {
@@ -109,7 +109,8 @@ function setup(
     interrupted: () => claim >= claims.length,
     now: () => new Date("2026-12-07T03:00:00.000Z"),
   };
-  const run = (...argv: string[]) =>
+  /** The machine, with some of it replaced; `registry` answers npm. */
+  const runWith = (overrides: Partial<Local> & { registry?: () => Response }, ...argv: string[]) =>
     main(
       ["executor", ...argv],
       {
@@ -123,6 +124,9 @@ function setup(
           ...env,
         },
         fetch: async (input, init) => {
+          if (String(input).startsWith("https://registry.npmjs.org/")) {
+            return overrides.registry?.() ?? json(404, {});
+          }
           const path = String(input).replace("https://beeval.test/api", "");
           paths.push(path);
           if (path === "/local/engine" && engine !== undefined) return engine();
@@ -143,9 +147,10 @@ function setup(
         err: (line) => err.push(line),
         sleep: () => Promise.resolve(),
       },
-      local,
+      { ...local, ...overrides },
     );
-  return { run, bodies, paths, out, err, opened, chromium, jobHeaders };
+  const run = (...argv: string[]) => runWith({}, ...argv);
+  return { run, runWith, bodies, paths, out, err, opened, chromium, jobHeaders };
 }
 
 const agentAnswer =
@@ -258,6 +263,63 @@ describe("beeval executor with an agent token", () => {
     expect(t.paths.filter((path) => path === "/local/engine")).toHaveLength(2);
     expect(t.out.filter((line) => line.includes("1.0.0"))).toHaveLength(2);
     expect(t.opened).toHaveLength(1);
+  });
+
+  it("restarts as a newer version of itself every quarter of an hour, between jobs", async () => {
+    let clock = Date.parse("2026-12-21T10:00:00Z");
+    const relaunched: string[] = [];
+    const t = setup(
+      [
+        () => {
+          clock += 16 * 60_000;
+          return agentAnswer([])();
+        },
+        agentAnswer([]),
+        agentAnswer([]),
+      ],
+      (browser) => Promise.resolve({ launcher: launcherOf(browser), version: "1.65.1" }),
+    );
+    const code = await t.runWith({
+      now: () => new Date(clock),
+      relaunch: (version) => {
+        relaunched.push(version);
+        return Promise.resolve(7);
+      },
+      registry: () => json(200, { version: "99.0.0" }),
+    });
+    expect(relaunched).toEqual(["99.0.0"]);
+    expect(code).toBe(7);
+    expect(t.out.some((line) => line.includes("99.0.0"))).toBe(true);
+  });
+
+  it("moves at once to the version the installation names, even an older one", async () => {
+    const relaunched: string[] = [];
+    const t = setup(
+      [
+        () =>
+          json(200, {
+            agent: { id: "a", kind: "organization", name: "lab", browsers: [], version: "1.0.0" },
+            job: null,
+          }),
+        agentAnswer([]),
+      ],
+      (browser) => Promise.resolve({ launcher: launcherOf(browser), version: "1.65.1" }),
+    );
+    const code = await t.runWith({
+      relaunch: (version) => {
+        relaunched.push(version);
+        return Promise.resolve(75);
+      },
+      registry: () => json(200, { version: "99.0.0" }),
+    });
+    expect(relaunched).toEqual(["1.0.0"]);
+    expect(code).toBe(75);
+  });
+
+  it("compares releases by number", () => {
+    expect(isNewer("1.2.10", "1.2.9")).toBe(true);
+    expect(isNewer("1.2.9", "1.2.9")).toBe(false);
+    expect(isNewer("1.2.8", "1.3.0")).toBe(false);
   });
 
   it("names the job it holds on every decision", async () => {

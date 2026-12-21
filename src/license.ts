@@ -41,6 +41,8 @@ export interface LocalIo extends LoaderIo {
   /** True once the person pressed Ctrl+C. */
   readonly interrupted: () => boolean;
   readonly now: () => Date;
+  /** Runs this command again as `version` of the package, and answers its exit code. */
+  readonly relaunch?: (version: string) => Promise<number>;
   readonly language: Language;
   readonly m: LocalMessages;
 }

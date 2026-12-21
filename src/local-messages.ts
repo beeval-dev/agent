@@ -19,6 +19,8 @@ const en = {
 Options of executor:
   --server <url>          The beeval server, https://beeval.dev/api unless set (BEEVAL_SERVER)
   --once                  Take one job, or none, and end
+  --background            Run in the background, kept running and updated by itself
+  --stop                  Stop the agent running in the background
   --results <folder>      Where the results go (./beeval-results, BEEVAL_RESULTS)
   --headed                Show the browser window
   --lang <en|pt>          The language of this command (BEEVAL_LANG)
@@ -39,6 +41,13 @@ Without them, executor uses what beeval login kept. A variable that is set wins.
   browserMissing:
     "The browser the engine drives is not installed on this machine. Install it with: npx playwright install chromium",
   engineDownloaded: (version: string) => `Engine ${version} downloaded.`,
+  background: (log: string) =>
+    `The agent runs in the background. What it says goes to ${log}. To stop it: beeval executor --stop`,
+  alreadyBackground: (pid: number) => `An agent already runs in the background (process ${pid}).`,
+  stoppedBackground: "The agent in the background was stopped.",
+  noBackground: "No agent runs in the background.",
+  updating: (from: string, to: string) =>
+    `Agent ${to} is out (this one is ${from}). Restarting with it; the work goes on by itself.`,
 
   license: {
     summary: `The engine that runs your cases on this machine is proprietary software of beeval.
@@ -109,6 +118,8 @@ const pt: LocalMessages = {
 Opções do executor:
   --server <url>          O servidor do beeval, https://beeval.dev/api se não for informado (BEEVAL_SERVER)
   --once                  Pega um trabalho, ou nenhum, e termina
+  --background            Roda em segundo plano, mantido no ar e atualizado sozinho
+  --stop                  Para o agente que roda em segundo plano
   --results <pasta>       Onde os resultados ficam (./beeval-results, BEEVAL_RESULTS)
   --headed                Mostra a janela do navegador
   --lang <en|pt>          O idioma deste comando (BEEVAL_LANG)
@@ -129,6 +140,13 @@ Sem elas, o executor usa o que o beeval login guardou. Uma variável definida va
   browserMissing:
     "O navegador que o motor dirige não está instalado nesta máquina. Instale com: npx playwright install chromium",
   engineDownloaded: (version) => `Motor ${version} baixado.`,
+  background: (log) =>
+    `O agente roda em segundo plano. O que ele diz vai para ${log}. Para parar: beeval executor --stop`,
+  alreadyBackground: (pid) => `Já há um agente em segundo plano (processo ${pid}).`,
+  stoppedBackground: "O agente em segundo plano foi parado.",
+  noBackground: "Nenhum agente roda em segundo plano.",
+  updating: (from, to) =>
+    `Saiu o agente ${to} (este é o ${from}). Reiniciando com ele; o trabalho continua sozinho.`,
 
   license: {
     summary: `O motor que roda seus casos nesta máquina é software proprietário do beeval.
