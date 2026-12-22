@@ -16,7 +16,7 @@ import {
 } from "../src/agent-browsers.js";
 import { main, type Local } from "../src/cli.js";
 import type { CaseOutcome, Engine } from "../src/engine-api.js";
-import { identity, isNewer, redactor } from "../src/executor.js";
+import { identity, isNewer, linkJob, poster, redactor } from "../src/executor.js";
 import { EXIT } from "../src/messages.js";
 
 const JOB = {
@@ -110,7 +110,10 @@ function setup(
     now: () => new Date("2026-12-07T03:00:00.000Z"),
   };
   /** The machine, with some of it replaced; `registry` answers npm. */
-  const runWith = (overrides: Partial<Local> & { registry?: () => Response }, ...argv: string[]) =>
+  const runWith = (
+    overrides: Partial<Local> & { registry?: () => Response; pause?: (ms: number) => void },
+    ...argv: string[]
+  ) =>
     main(
       ["executor", ...argv],
       {
@@ -145,7 +148,7 @@ function setup(
         },
         out: (line) => out.push(line),
         err: (line) => err.push(line),
-        sleep: () => Promise.resolve(),
+        sleep: (ms) => Promise.resolve(overrides.pause?.(ms)),
       },
       { ...local, ...overrides },
     );
@@ -290,6 +293,43 @@ describe("beeval executor with an agent token", () => {
     expect(relaunched).toEqual(["99.0.0"]);
     expect(code).toBe(7);
     expect(t.out.some((line) => line.includes("99.0.0"))).toBe(true);
+  });
+
+  it("asks for nothing just after the machine slept, until it stayed awake for a minute", async () => {
+    let clock = Date.parse("2026-12-22T17:00:00Z");
+    const claimedAt: number[] = [];
+    const claim = () => {
+      claimedAt.push(clock);
+      return agentAnswer([])();
+    };
+    const t = setup([claim, claim], () => Promise.reject(new Error("none")));
+    // Asleep for an hour in the first pause, and again ten pauses later.
+    let pauses = 0;
+    await t.runWith({
+      now: () => new Date(clock),
+      pause: (ms) => {
+        pauses += 1;
+        clock += ms + (pauses === 1 || pauses === 11 ? 3_600_000 : 0);
+      },
+    });
+    // The first pause (2 s), nine of the wait thrown away, the second sleep, a whole minute.
+    expect((claimedAt[1] as number) - (claimedAt[0] as number)).toBe(
+      2 * 3_600_000 + (1 + 10 + 30) * 2_000,
+    );
+  });
+
+  it("keeps the machine awake for as long as a job runs, and no longer", async () => {
+    const held: string[] = [];
+    const t = setup([agentAnswer(["chrome-latest"], JOB), agentAnswer([])], (browser) =>
+      Promise.resolve({ launcher: launcherOf(browser), version: "1.65.1" }),
+    );
+    await t.runWith({
+      awake: () => {
+        held.push(`from ${t.bodies.length}`);
+        return () => held.push(`to ${t.bodies.length}`);
+      },
+    });
+    expect(held).toEqual(["from 1", "to 1"]);
   });
 
   it("moves at once to the version the installation names, even an older one", async () => {
@@ -447,5 +487,86 @@ describe("what the executor sends", () => {
     expect(redact("a secret-longer and a secret and abc")).toBe(
       "a [redacted] and a [redacted] and abc",
     );
+  });
+});
+
+describe("what an agent records of a job", () => {
+  const outcome = {
+    state: "passed",
+    steps: [],
+    script: null,
+    environment: {},
+    ended: { state: "completed", stopReason: "completed" },
+    test: { fileName: "a.spec.ts", content: "test" },
+  } as unknown as CaseOutcome;
+
+  /** A link to a server that answers each path as `answer` says. */
+  function linked(answer: (path: string, nth: number) => Response | Error, numbered = true) {
+    const sent: { path: string; message: string | null; whole: boolean }[] = [];
+    const waits: number[] = [];
+    const seen = new Map<string, number>();
+    const post = poster("https://beeval.test/api", "t", {
+      fetch: (input, init) => {
+        const path = String(input).split("/").at(-1) ?? "";
+        const headers = new Headers(init?.headers);
+        const digest = createHash("sha256").update(String(init?.body)).digest("hex");
+        sent.push({
+          path,
+          message: headers.get("x-beeval-message"),
+          whole: headers.get("x-beeval-sha256") === digest,
+        });
+        const nth = (seen.get(path) ?? 0) + 1;
+        seen.set(path, nth);
+        const given = answer(path, nth);
+        return given instanceof Error ? Promise.reject(given) : Promise.resolve(given);
+      },
+    });
+    const link = linkJob(
+      { id: "j", kind: "exploration", lease: "l", leaseSeconds: 60, numbered },
+      post,
+      (text) => text,
+      { sleep: (ms) => Promise.resolve(void waits.push(ms)), interrupted: () => false },
+    );
+    return { link, sent, waits };
+  }
+
+  it("sends the test again, under the same number, until the server has it", async () => {
+    const t = linked((path, nth) =>
+      path === "generated-test" && nth < 3
+        ? nth === 1
+          ? new TypeError("fetch failed")
+          : json(500, {})
+        : json(204),
+    );
+    t.link.report.event({
+      occurredAt: "2026-12-22T00:00:00.000Z",
+      type: "route_visited",
+      route: "/",
+      detail: {},
+    });
+    expect(await t.link.close(outcome, false)).toBe("finished");
+    expect(t.sent).toEqual([
+      { path: "events", message: "1", whole: true },
+      { path: "generated-test", message: "2", whole: true },
+      { path: "generated-test", message: "2", whole: true },
+      { path: "generated-test", message: "2", whole: true },
+      { path: "finish", message: "3", whole: true },
+    ]);
+    expect(t.waits).toEqual([1000, 2000]);
+  });
+
+  it("never tells of the end when the server did not answer for what came before", async () => {
+    const t = linked((path) => (path === "generated-test" ? json(503, {}) : json(204)));
+    expect(await t.link.close(outcome, false)).toBe("lost");
+    expect(t.sent.some(({ path }) => path === "finish")).toBe(false);
+  });
+
+  it("sends each message once to a server that keeps no numbers", async () => {
+    const t = linked(() => json(500, {}), false);
+    expect(await t.link.close(outcome, false)).toBe("unsent");
+    expect(t.sent.map(({ path, message }) => [path, message])).toEqual([
+      ["generated-test", null],
+      ["finish", null],
+    ]);
   });
 });

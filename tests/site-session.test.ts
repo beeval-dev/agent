@@ -28,6 +28,7 @@ describe("what belongs to the site", () => {
   };
   it("reads the allowed hosts as the case writes them", () => {
     expect(allows(["*.shop.test"], "staging.shop.test")).toBe(true);
+    expect(allows(["127.0.0.1:4321"], "127.0.0.1")).toBe(true);
     expect(allows(["*.shop.test"], "evilshop.test")).toBe(false);
     expect(allows(["shop.test"], "staging.shop.test")).toBe(false);
   });

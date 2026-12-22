@@ -27,6 +27,7 @@
  * Ctrl+C stops the exploration or the run at the next step, gives the job up
  * so the console shows it interrupted, and ends the command.
  */
+import { createHash } from "node:crypto";
 import { watched } from "./live-view.js";
 import { createRequire } from "node:module";
 import { hostname, platform } from "node:os";
@@ -46,8 +47,15 @@ import { asksOwnSignIn, siteSession, withState, type SiteState } from "./site-se
 
 const OPTIONS = new Set(["server", "once", "headed", "results", "lang", "accept-license", "help"]);
 const FIRST_WAIT_MS = 2_000;
-/** An idle agent asks at least this often: the server shows it offline after 120 s of silence. */
+/** An idle agent asks at least this often: the server shows it offline after 75 s of silence. */
 const LONGEST_WAIT_MS = 30_000;
+/** A pause this much longer than asked for means the machine slept through it. */
+const SLEPT_MS = 30_000;
+/**
+ * How long a machine stays awake before its agent asks for work again. A closed
+ * laptop wakes by itself for moments, and took a case it then slept on.
+ */
+const SETTLE_MS = 60_000;
 /** What one call carries at most, as the server takes it. */
 const EVENTS_PER_CALL = 200;
 const MAPPINGS_PER_CALL = 100;
@@ -220,11 +228,19 @@ export function forJob(
 /** The status the server answered, or 0 when it did not answer. */
 export function poster(url: string, token: string, io: { readonly fetch: typeof fetch }) {
   const base = url.replace(/\/+$/, "");
-  return async (path: string, body: unknown): Promise<Answer> => {
+  return async (
+    path: string,
+    body: unknown,
+    headers: Readonly<Record<string, string>> = {},
+  ): Promise<Answer> => {
     try {
       const response = await io.fetch(`${base}${path}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...headers,
+        },
         body: JSON.stringify(body),
       });
       const text = await response.text();
@@ -357,6 +373,7 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
       return io.relaunch(next);
     }
     const told = Object.keys(states).length;
+    const asked = io.now().getTime();
     const claimed = await post("/executor/claim", {
       kinds: engine.repair === undefined ? KINDS : [...KINDS, "repair"],
       accessibilityEngine: engine.accessibilityEngine,
@@ -379,94 +396,115 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
       if (once && (claimed.status === 204 || claimed.status === 200)) break;
       if (updates && wanted !== null && wanted !== VERSION) continue;
       await io.sleep(wait);
+      if (io.now().getTime() - asked - wait > SLEPT_MS) {
+        await settled(io);
+        wait = FIRST_WAIT_MS;
+        continue;
+      }
       wait =
         Object.keys(states).length !== told ? FIRST_WAIT_MS : Math.min(wait * 2, LONGEST_WAIT_MS);
       continue;
     }
     wait = FIRST_WAIT_MS;
     const job = answer as Job;
-    // A fix the server took since this agent started reaches the next job
-    // without anyone restarting it. Unchanged, the server answers 304 and
-    // nothing is downloaded; unreachable, the engine in hand goes on.
-    const newer = await loadEngine(io, server);
-    if (newer.ok && newer.downloaded) {
-      io.out(m.engineDownloaded(newer.engine.version));
-      const again = await ensureLicense(parsed, io, newer.engine);
-      if (again !== null) {
-        await post(`/executor/jobs/${job.job.id}/fail`, {
-          lease: job.job.lease,
-          error: "the engine's new licence was not accepted on the executor's machine",
-        });
-        return again;
-      }
-      engine = newer.engine;
-    }
-    let browser: { readonly launcher: unknown; readonly version: string } | null = null;
-    if (job.job.kind !== "usability-review") {
-      if (job.browser !== undefined) {
-        browser = isDeclared(job.browser) ? (ready.get(job.browser) ?? null) : null;
-      } else {
-        browser = chromium;
-      }
-      if (browser === null) {
-        await post(`/executor/jobs/${job.job.id}/fail`, {
-          lease: job.job.lease,
-          error: "the browser this job asks for is not ready on the executor's machine",
-        });
-        if (job.browser === undefined) {
-          io.err(m.browserMissing);
-          return EXIT.testsNotRun;
+    const release = io.awake?.();
+    try {
+      // A fix the server took since this agent started reaches the next job
+      // without anyone restarting it. Unchanged, the server answers 304 and
+      // nothing is downloaded; unreachable, the engine in hand goes on.
+      const newer = await loadEngine(io, server);
+      if (newer.ok && newer.downloaded) {
+        io.out(m.engineDownloaded(newer.engine.version));
+        const again = await ensureLicense(parsed, io, newer.engine);
+        if (again !== null) {
+          await post(`/executor/jobs/${job.job.id}/fail`, {
+            lease: job.job.lease,
+            error: "the engine's new licence was not accepted on the executor's machine",
+          });
+          return again;
         }
-        continue;
+        engine = newer.engine;
       }
+      let browser: { readonly launcher: unknown; readonly version: string } | null = null;
+      if (job.job.kind !== "usability-review") {
+        if (job.browser !== undefined) {
+          browser = isDeclared(job.browser) ? (ready.get(job.browser) ?? null) : null;
+        } else {
+          browser = chromium;
+        }
+        if (browser === null) {
+          await post(`/executor/jobs/${job.job.id}/fail`, {
+            lease: job.job.lease,
+            error: "the browser this job asks for is not ready on the executor's machine",
+          });
+          if (job.browser === undefined) {
+            io.err(m.browserMissing);
+            return EXIT.testsNotRun;
+          }
+          continue;
+        }
+      }
+      // A project token's decisions go as before; an agent's name the job.
+      let refusal: { reason: unknown } | null = null;
+      const state =
+        job.case === undefined || browser === null || job.job.kind === "usability-review"
+          ? null
+          : await sessionFor(job, job.case, browser.launcher, post, io, !once);
+      const context: Context = {
+        engine,
+        io,
+        siteSecrets: secretsOfState(state),
+        server:
+          answer.agent === undefined
+            ? server
+            : {
+                ...server,
+                fetch: forJob(io.fetch, job.job.id, (reason) => {
+                  refusal = { reason };
+                }),
+              },
+        post,
+        // An exploration shows the console what its browser shows (the live view).
+        launcher: ((launcher: unknown) =>
+          job.job.kind === "exploration" || job.job.kind === undefined
+            ? watched(launcher, (image) =>
+                post(`/executor/jobs/${job.job.id}/screen`, {
+                  lease: job.job.lease,
+                  screen: image.toString("base64"),
+                }),
+              )
+            : launcher)(
+          state === null ? (browser?.launcher ?? null) : withState(browser?.launcher, state),
+        ),
+        playwrightVersion: browser?.version ?? "",
+        headed: enabled(parsed, io.env, "headed"),
+        resultsDir: join(results, job.job.id),
+      };
+      if (job.job.kind === "usability-review") await review(job, context);
+      else if (job.job.kind === "repair") await repair(job, context);
+      else await work(job, context);
+      if (refusal !== null) {
+        io.err(refused((refusal as { reason: unknown }).reason));
+        return EXIT.auth;
+      }
+      if (once) break;
+    } finally {
+      release?.();
     }
-    // A project token's decisions go as before; an agent's name the job.
-    let refusal: { reason: unknown } | null = null;
-    const state =
-      job.case === undefined || browser === null || job.job.kind === "usability-review"
-        ? null
-        : await sessionFor(job, job.case, browser.launcher, post, io, !once);
-    const context: Context = {
-      engine,
-      io,
-      siteSecrets: secretsOfState(state),
-      server:
-        answer.agent === undefined
-          ? server
-          : {
-              ...server,
-              fetch: forJob(io.fetch, job.job.id, (reason) => {
-                refusal = { reason };
-              }),
-            },
-      post,
-      // An exploration shows the console what its browser shows (the live view).
-      launcher: ((launcher: unknown) =>
-        job.job.kind === "exploration" || job.job.kind === undefined
-          ? watched(launcher, (image) =>
-              post(`/executor/jobs/${job.job.id}/screen`, {
-                lease: job.job.lease,
-                screen: image.toString("base64"),
-              }),
-            )
-          : launcher)(
-        state === null ? (browser?.launcher ?? null) : withState(browser?.launcher, state),
-      ),
-      playwrightVersion: browser?.version ?? "",
-      headed: enabled(parsed, io.env, "headed"),
-      resultsDir: join(results, job.job.id),
-    };
-    if (job.job.kind === "usability-review") await review(job, context);
-    else if (job.job.kind === "repair") await repair(job, context);
-    else await work(job, context);
-    if (refusal !== null) {
-      io.err(refused((refusal as { reason: unknown }).reason));
-      return EXIT.auth;
-    }
-    if (once) break;
   }
   if (io.interrupted()) io.out(m.executor.stopped);
   return EXIT.ok;
+}
+
+/** Resolves once the machine stayed awake for `SETTLE_MS` in a row, asking the server nothing. */
+async function settled(io: ExecutorIo): Promise<void> {
+  let left = SETTLE_MS;
+  while (left > 0 && !io.interrupted()) {
+    const before = io.now().getTime();
+    await io.sleep(FIRST_WAIT_MS);
+    const slept = io.now().getTime() - before - FIRST_WAIT_MS > SLEPT_MS;
+    left = slept ? SETTLE_MS : left - FIRST_WAIT_MS;
+  }
 }
 
 interface Context {
@@ -574,7 +612,15 @@ export interface HeldJob {
   readonly kind?: string;
   readonly lease: string;
   readonly leaseSeconds: number;
+  /** The server keeps a numbered message once, so one may be sent again. */
+  readonly numbered?: boolean;
 }
+
+/**
+ * The waits between one sending of a message and the next, about five minutes in
+ * all: a machine that slept, a network that changed, a server being deployed.
+ */
+const SEND_AGAIN_MS = [1, 2, 5, 10, 20, 30, 60, 60, 60, 60].map((seconds) => seconds * 1000);
 
 /**
  * How a job ended for the command: finished on the console, given up there, no
@@ -611,8 +657,9 @@ function redacted(value: unknown, redact: (text: string) => string, key = ""): u
  */
 export function linkJob(
   job: HeldJob,
-  post: (path: string, body: unknown) => Promise<Answer>,
+  post: ReturnType<typeof poster>,
   redact: (text: string) => string,
+  io: Pick<ExecutorIo, "sleep"> & { readonly interrupted: () => boolean },
   onMapping?: (stepOrder: number) => void,
 ) {
   const lease = job.lease;
@@ -630,6 +677,33 @@ export function linkJob(
     if (lostWith(answer.status)) lost = true;
     return answer;
   };
+  let messages = 0;
+  /**
+   * Records something of the job: numbered, and sent again until the server
+   * says it has it. One the server refuses keeps its number, so the end of the
+   * job shows it missing. A server that never answers has lost the job.
+   */
+  const record = async (path: string, body: Record<string, unknown>): Promise<Answer | null> => {
+    if (lost) return null;
+    if (job.numbered !== true) return send(path, body);
+    const message = { lease, ...(redacted(body, redact) as object) };
+    messages += 1;
+    const headers = {
+      "x-beeval-message": String(messages),
+      "x-beeval-sha256": createHash("sha256").update(JSON.stringify(message)).digest("hex"),
+    };
+    for (let tries = 0; ; tries += 1) {
+      const answer = await post(`${base}${path}`, message, headers);
+      if (lostWith(answer.status)) lost = true;
+      if (answer.status !== 0 && answer.status < 500) return answer;
+      const pause = SEND_AGAIN_MS[tries];
+      if (pause === undefined || io.interrupted()) {
+        lost = true;
+        return answer;
+      }
+      await io.sleep(pause);
+    }
+  };
   // Calls go one after the other, so the server sees events in the order they happened.
   let queue: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
@@ -640,17 +714,18 @@ export function linkJob(
   const flush = (): Promise<void> =>
     inTurn(async () => {
       while (events.length > 0) {
-        await send("/events", { events: events.splice(0, EVENTS_PER_CALL) });
+        await record("/events", { events: events.splice(0, EVENTS_PER_CALL) });
       }
       while (mappings.length > 0) {
-        await send("/mappings", { mappings: mappings.splice(0, MAPPINGS_PER_CALL) });
+        await record("/mappings", { mappings: mappings.splice(0, MAPPINGS_PER_CALL) });
       }
     });
 
+  let beating: Promise<void> = Promise.resolve();
   const beat = setInterval(
     () => {
-      void inTurn(async () => {
-        const answer = await send("/heartbeat", {});
+      // Out of turn: a message being sent again must not let the lease run out.
+      beating = send("/heartbeat", {}).then((answer) => {
         if ((answer?.body as { stop?: unknown } | null)?.stop === true) stopAsked = true;
       });
       void flush();
@@ -668,14 +743,14 @@ export function linkJob(
     screenshot: async (shot) => {
       // The events and mappings before it first, then the picture of the step.
       await flush();
-      await inTurn(() => send("/screenshots", { ...shot }));
+      await inTurn(() => record("/screenshots", { ...shot }));
     },
     step: async (step) => {
-      await inTurn(() => send("/steps", { ...step }));
+      await inTurn(() => record("/steps", { ...step }));
     },
     // Slice A1: each request of an API step on its own, since a body may be 1 MB.
-    exchange: async (record) => {
-      await inTurn(() => send("/exchanges", { exchange: record }));
+    exchange: async (exchange) => {
+      await inTurn(() => record("/exchanges", { exchange }));
     },
   };
 
@@ -686,6 +761,7 @@ export function linkJob(
   const close = async (outcome: CaseOutcome | null, stoppedHere: boolean): Promise<JobEnd> => {
     clearInterval(beat);
     await flush();
+    await beating;
     if (lost) return "lost";
     if (stoppedHere && !stopAsked) {
       await send("/fail", { error: "stopped on the executor's machine" });
@@ -693,7 +769,7 @@ export function linkJob(
     }
     let finished: Answer | null;
     if (isRun) {
-      finished = await send("/finish", {
+      finished = await record("/finish", {
         state:
           outcome === null
             ? "interrupted"
@@ -711,9 +787,9 @@ export function linkJob(
         return "failed";
       }
       if (outcome.test !== undefined && outcome.test !== null) {
-        await send("/generated-test", { ...(outcome.test as Record<string, unknown>) });
+        await record("/generated-test", { ...(outcome.test as Record<string, unknown>) });
       }
-      finished = await send("/finish", {
+      finished = await record("/finish", {
         state: ended.state === "completed" ? "completed" : "interrupted",
         stopReason: ended.stopReason,
       });
@@ -778,7 +854,7 @@ async function work(job: Job, with_: Context): Promise<void> {
   const claimedCase = job.case as ClaimedCase;
   const isRun = job.job.kind === "run";
   const title = claimedCase.title;
-  const link = linkJob(job.job, post, redactor([...secretsOfJob(job), ...with_.siteSecrets]));
+  const link = linkJob(job.job, post, redactor([...secretsOfJob(job), ...with_.siteSecrets]), io);
 
   const testCase = localCaseOf(job);
   const machine = {

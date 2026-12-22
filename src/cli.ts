@@ -301,6 +301,16 @@ if (direct && process.argv[2] === "supervise") {
     importModule: importFile,
     interrupted: () => interrupted,
     now: () => new Date(),
+    // ponytail: macOS only; Windows and Linux when an agent is seen sleeping there.
+    // A lid being closed may still put the machine to sleep.
+    awake: () => {
+      if (process.platform !== "darwin") return () => undefined;
+      const child = spawn("caffeinate", ["-i", "-s", "-w", String(process.pid)], {
+        stdio: "ignore",
+      });
+      child.on("error", () => undefined);
+      return () => child.kill();
+    },
     // Supervised, the supervisor starts the new version; in a terminal, this
     // process starts it and waits, so the terminal and Ctrl+C stay as they were.
     relaunch: (version) => {

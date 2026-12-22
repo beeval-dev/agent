@@ -98,7 +98,8 @@ const SETTLE_MS = 2_000;
 
 export function allows(domains: readonly string[], host: string): boolean {
   return domains.some((domain) => {
-    const name = domain.toLowerCase();
+    // A case may allow a host with its port; a host read from a page has none.
+    const name = domain.toLowerCase().replace(/:\d+$/, "");
     return name.startsWith("*.") ? host.endsWith(name.slice(1)) : host === name;
   });
 }

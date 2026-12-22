@@ -41,6 +41,8 @@ export interface LocalIo extends LoaderIo {
   /** True once the person pressed Ctrl+C. */
   readonly interrupted: () => boolean;
   readonly now: () => Date;
+  /** Keeps the machine from sleeping while a job runs, until what it answers is called. */
+  readonly awake?: () => () => void;
   /** Runs this command again as `version` of the package, and answers its exit code. */
   readonly relaunch?: (version: string) => Promise<number>;
   readonly language: Language;
