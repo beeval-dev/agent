@@ -332,6 +332,26 @@ describe("beeval executor with an agent token", () => {
     expect(held).toEqual(["from 1", "to 1"]);
   });
 
+  it("goes to the background only once the terminal was told all that would stop it there", async () => {
+    const browsers = () => Promise.reject(new Error("none"));
+    const started: (number | null)[] = [];
+    const background: Local["background"] = async (_stop, _m, _io, check) => {
+      const refused = await check();
+      started.push(refused);
+      return refused ?? EXIT.ok;
+    };
+    const unanswered = setup([], browsers, { BEEVAL_ACCEPT_LICENSE: "" });
+    expect(await unanswered.runWith({ background }, "--background")).toBe(EXIT.usage);
+    const refused = setup([], browsers, { BEEVAL_ACCEPT_LICENSE: "" });
+    const yes = { background, ask: () => Promise.resolve("yes") };
+    expect(await refused.runWith(yes, "--background", "--nonsense=1")).toBe(EXIT.usage);
+    const accepted = setup([], browsers, { BEEVAL_ACCEPT_LICENSE: "" });
+    expect(await accepted.runWith(yes, "--background")).toBe(EXIT.ok);
+    expect(started).toEqual([EXIT.usage, EXIT.usage, null]);
+    // It only checks: the work is asked for by the agent in the background.
+    expect(accepted.bodies).toEqual([]);
+  });
+
   it("moves at once to the version the installation names, even an older one", async () => {
     const relaunched: string[] = [];
     const t = setup(

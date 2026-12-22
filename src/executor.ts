@@ -262,7 +262,26 @@ export async function executor(parsed: Parsed, io: ExecutorIo): Promise<number> 
   }
 }
 
-async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal): Promise<number> {
+/** What a token the server refused is told, by the reason it gave. */
+const refusedToken = (m: LocalIo["m"], reason: unknown): string =>
+  reason === "revoked" ? m.executor.revokedToken : m.executor.unknownToken;
+
+/**
+ * What an agent needs before it asks for work: options it knows, a token the
+ * server takes, the engine and its licence accepted. Answers the exit code
+ * otherwise, with what is wrong already said. `--background` asks for this in
+ * the terminal first, since nobody reads or answers it afterwards.
+ */
+export async function readyToRun(
+  parsed: Parsed,
+  io: LocalIo,
+): Promise<
+  | {
+      readonly engine: Engine;
+      readonly server: { url: string; token: string; fetch: typeof fetch };
+    }
+  | number
+> {
   const m = io.m;
   for (const flag of parsed.flags.keys()) {
     if (!OPTIONS.has(flag)) {
@@ -270,30 +289,33 @@ async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal):
       return EXIT.usage;
     }
   }
-  const url = serverOf(parsed, io.env);
   const token = io.env["BEEVAL_TOKEN"];
   if (!token) {
     io.err(m.executor.noToken);
     return EXIT.usage;
   }
-  /** What to say of a token the server refused, by the reason it gave. */
-  const refused = (reason: unknown): string =>
-    reason === "revoked" ? m.executor.revokedToken : m.executor.unknownToken;
-  const server = { url, token, fetch: io.fetch };
-
+  const server = { url: serverOf(parsed, io.env), token, fetch: io.fetch };
   const loaded = await loadEngine(io, server);
   if (!loaded.ok) {
     if (loaded.failure.kind === "unauthorized") {
-      io.err(refused(loaded.failure.reason));
+      io.err(refusedToken(m, loaded.failure.reason));
       return EXIT.auth;
     }
     io.err(m.notFinished.unreachable);
     return EXIT.unreachable;
   }
-  let engine = loaded.engine;
-  if (loaded.downloaded) io.out(m.engineDownloaded(engine.version));
-  const accepted = await ensureLicense(parsed, io, engine);
-  if (accepted !== null) return accepted;
+  if (loaded.downloaded) io.out(m.engineDownloaded(loaded.engine.version));
+  return (await ensureLicense(parsed, io, loaded.engine)) ?? { engine: loaded.engine, server };
+}
+
+async function runExecutor(parsed: Parsed, io: ExecutorIo, signal: AbortSignal): Promise<number> {
+  const m = io.m;
+  const start = await readyToRun(parsed, io);
+  if (typeof start === "number") return start;
+  const { server } = start;
+  const { url, token } = server;
+  let engine = start.engine;
+  const refused = (reason: unknown): string => refusedToken(m, reason);
   // Slice F3: the browsers the server gave this agent, made ready in the
   // background while it keeps asking for work, and what came of each.
   const states: Partial<Record<DeclaredBrowser, "ready" | "unavailable">> = {};

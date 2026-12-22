@@ -42,8 +42,9 @@ Without them, executor uses what beeval login kept. A variable that is set wins.
     "The browser the engine drives is not installed on this machine. Install it with: npx playwright install chromium",
   engineDownloaded: (version: string) => `Engine ${version} downloaded.`,
   background: (log: string) =>
-    `The agent runs in the background. What it says goes to ${log}. To stop it: beeval executor --stop`,
-  alreadyBackground: (pid: number) => `An agent already runs in the background (process ${pid}).`,
+    `The agent runs in the background. What it says goes to ${log}. To stop it: npx @beeval/agent executor --stop`,
+  alreadyBackground: (pid: number) =>
+    `An agent already runs in the background (process ${pid}). To start another, stop it first: npx @beeval/agent executor --stop`,
   stoppedBackground: "The agent in the background was stopped.",
   noBackground: "No agent runs in the background.",
   updating: (from: string, to: string) =>
@@ -141,8 +142,9 @@ Sem elas, o executor usa o que o beeval login guardou. Uma variável definida va
     "O navegador que o motor dirige não está instalado nesta máquina. Instale com: npx playwright install chromium",
   engineDownloaded: (version) => `Motor ${version} baixado.`,
   background: (log) =>
-    `O agente roda em segundo plano. O que ele diz vai para ${log}. Para parar: beeval executor --stop`,
-  alreadyBackground: (pid) => `Já há um agente em segundo plano (processo ${pid}).`,
+    `O agente roda em segundo plano. O que ele diz vai para ${log}. Para parar: npx @beeval/agent executor --stop`,
+  alreadyBackground: (pid) =>
+    `Já há um agente em segundo plano (processo ${pid}). Para iniciar outro, pare este antes: npx @beeval/agent executor --stop`,
   stoppedBackground: "O agente em segundo plano foi parado.",
   noBackground: "Nenhum agente roda em segundo plano.",
   updating: (from, to) =>

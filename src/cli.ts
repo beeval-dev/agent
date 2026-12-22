@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, UsageError, serverOf, type Parsed } from "./args.js";
 import { browserPreparer } from "./agent-browsers.js";
 import { run } from "./agent/processes.js";
-import { executor } from "./executor.js";
+import { executor, readyToRun } from "./executor.js";
 import { importFile, loadEngine, localDir } from "./engine-loader.js";
 import { languageOf } from "./locale.js";
 import { localMessages, type LocalMessages } from "./local-messages.js";
@@ -52,7 +52,13 @@ const SWITCHES = new Set([
 /** What the local commands need beyond the agent's: a terminal, a browser, a clock. */
 export type Local = Omit<LocalIo, "out" | "err" | "env" | "fetch" | "language" | "m"> & {
   /** Starts the supervised agent in the background, or stops it. */
-  readonly background?: (stop: boolean, m: LocalMessages, io: Io) => Promise<number>;
+  readonly background?: (
+    stop: boolean,
+    m: LocalMessages,
+    io: Io,
+    /** Checks what an agent needs, in the terminal: null when it may start. */
+    check: () => Promise<number | null>,
+  ) => Promise<number>;
   /** Reads a secret without echo, or from piped standard input (slice C2). */
   readonly secret?: LoginIo["secret"];
 };
@@ -114,7 +120,11 @@ export async function main(
     case "executor":
       if (parsed.flags.has("background") || parsed.flags.has("stop")) {
         if (local?.background === undefined) throw new Error("the background needs a terminal");
-        return local.background(parsed.flags.has("stop"), words, io);
+        return local.background(parsed.flags.has("stop"), words, io, async () => {
+          const flags = new Map([...parsed.flags].filter(([flag]) => flag !== "background"));
+          const start = await readyToRun({ ...parsed, flags }, await signedIn());
+          return typeof start === "number" ? start : null;
+        });
       }
       return executor(parsed, { ...(await signedIn()), sleep: io.sleep });
     case "login":
@@ -200,7 +210,12 @@ function running(): number | null {
 }
 
 /** `executor --background` and `executor --stop`. */
-async function background(stop: boolean, m: LocalMessages, io: Io): Promise<number> {
+async function background(
+  stop: boolean,
+  m: LocalMessages,
+  io: Io,
+  check: () => Promise<number | null>,
+): Promise<number> {
   const pid = running();
   if (stop) {
     if (pid === null) {
@@ -216,6 +231,8 @@ async function background(stop: boolean, m: LocalMessages, io: Io): Promise<numb
     io.err(m.alreadyBackground(pid));
     return EXIT.usage;
   }
+  const refused = await check();
+  if (refused !== null) return refused;
   const dir = localDir(process.env);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, "agent.log");
@@ -320,7 +337,7 @@ if (direct && process.argv[2] === "supervise") {
       }
       return wait(fromNpm(version, process.argv.slice(2)));
     },
-    background: (stop, m, io) => background(stop, m, io),
+    background,
   };
   process.exitCode = await main(
     process.argv.slice(2),
